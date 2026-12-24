@@ -1,0 +1,17 @@
+# Vercel reads the entrypoint and the build step from here.
+# FastAPI is served as one ASGI function; the build step downloads the timetable
+# and imports it, so the SQLite file exists inside the deployed bundle.
+[project]
+name = "railtrace"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+]
+
+[tool.vercel]
+entrypoint = "src.api:app"
+
+[tool.vercel.scripts]
+build = "python3 scripts/fetch_data.py && python3 src/import_data.py"

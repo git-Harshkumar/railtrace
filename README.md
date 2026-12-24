@@ -22,7 +22,7 @@ No Indian Railways or IRCTC name or logo anywhere in it.
 |---|---|
 | Dataset | "Indian Railways Train Time Table" (Ministry of Railways), resource "trains available for reservation as on 01.11.2017" |
 | Catalogue page | https://www.data.gov.in/catalog/indian-railways-train-time-table |
-| File actually downloaded | https://www.data.gov.in/files/ogd20/ogdpv2dms/s3fs-public/dataurl10012018/Train_details_22122017.csv |
+| File actually downloaded | https://www.data.gov.in/sites/default/files/dataurl10012018/Train_details_22122017.csv (the catalogue also lists a `/files/ogd20/...s3fs-public/...` path for the same resource; that one answers 403 to plain HTTP clients) |
 | Size | 16,704,995 bytes |
 | SHA-256 | `ca6b9a677212601e303f8ba8ea3f7639133a9ffa7f6208649cbae3140de84235` |
 | Licence | Government Open Data Licence - India (GODL), https://www.data.gov.in/Godl |

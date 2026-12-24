@@ -15,7 +15,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "data" / "train_details_22122017.csv"
-URL = ("https://www.data.gov.in/files/ogd20/ogdpv2dms/s3fs-public/"
+# both are official URLs for the same resource on the catalogue page; the
+# /files/ogd20/...s3fs-public one 403s to plain HTTP clients, this one serves
+URL = ("https://www.data.gov.in/sites/default/files/"
        "dataurl10012018/Train_details_22122017.csv")
 SHA256 = "ca6b9a677212601e303f8ba8ea3f7639133a9ffa7f6208649cbae3140de84235"
 
