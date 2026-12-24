@@ -127,9 +127,22 @@ to stop and the code says so where it is built.
 ## Running it
 
 ```bash
+python3 scripts/fetch_data.py       # downloads the 16 MB source file, checks its sha256
 python3 src/import_data.py          # builds var/timetable.db, ~4s
 python3 -m uvicorn src.api:app      # http://127.0.0.1:8000/  (UI)  and /docs (API)
 ```
+
+## Deploy
+
+`render.yaml` is a Render blueprint for one free Python web service. The build
+downloads the timetable, checks the checksum, imports it and serves the app; the
+SQLite file it produces is baked into the image, so there is no database to
+provision and nothing to pay for. Nothing else in the project needs a secret.
+
+The source file is not committed (16 MB, and it is the publisher's to host);
+`scripts/fetch_data.py` fetches it and refuses to build on a checksum mismatch.
+The Wikidata coordinate snapshot is committed, because the query service
+rate-limits bulk queries and a build should not depend on it.
 
 SQLite rather than Postgres: the dataset is a single fixed snapshot that is read
 far more than it is written, the whole database is 18 MB, and SQLite makes the
