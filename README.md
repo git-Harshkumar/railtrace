@@ -1,8 +1,20 @@
-# Timetable
+# RailTrace
 
-A working data and API layer for a train timetable site, built on the only openly
-licensed Indian Railways timetable that exists. No UI yet, no live data, nothing
-deployed, and no Indian Railways or IRCTC name or logo anywhere in it.
+Where a train should be, right now, according to the only openly licensed Indian
+Railways timetable that exists. 11,112 trains and 186,119 stops from the Ministry
+of Railways file of 1 November 2017, an API over them, and a page that draws the
+route, puts the train on it at the position the schedule implies, and moves it as
+the clock moves.
+
+It is a scheduled position, not live tracking: there is no feed anywhere in this
+project. The page says so at the top, and so should anyone describing it.
+
+```
+python3 scripts/fetch_data.py && python3 src/import_data.py
+python3 -m uvicorn src.api:app     # http://127.0.0.1:8000/
+```
+
+No Indian Railways or IRCTC name or logo anywhere in it.
 
 ## The data
 
