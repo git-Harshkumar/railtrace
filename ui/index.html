@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RailTrace - scheduled train positions</title>
+<link rel="stylesheet" href="/ui/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/ui/vendor/maplibre/maplibre-gl.css">
+<link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="bar">
+    <div class="brand">
+      <h1>RailTrace</h1>
+      <span class="tag">scheduled positions, not live tracking</span>
+    </div>
+    <div id="chip" class="chip" hidden><span id="chipText">-</span></div>
+  </div>
+  <p class="disclaimer" id="disclaimer">
+    <strong>This is a 2017 timetable and a scheduled position, not live data.</strong>
+    There is no feed here: the dot is where the 1 November 2017 timetable says the train should
+    be at this minute, with any delay you dial in. The 3D view is the same scheduled position on a
+    tilted map, and the line between stations is drawn stop to stop, not along the rails.
+    It is unofficial and not connected to, or endorsed by, Indian Railways or IRCTC.
+    <span id="attribution" class="attribution"></span>
+  </p>
+</header>
+
+<div class="layout">
+
+  <aside class="sidebar">
+    <div class="picker">
+      <label for="q">Find a train</label>
+      <input id="q" type="search" placeholder="number or name, e.g. 12951 or rajdhani" autocomplete="off">
+      <div id="results" class="results" hidden></div>
+      <div class="quick">
+        <button data-train="12951">12951 Mumbai Rajdhani</button>
+        <button data-train="12301">12301 Howrah Rajdhani</button>
+        <button data-train="12621">12621 Tamil Nadu Exp</button>
+        <button data-train="12002">12002 Bhopal Shatabdi</button>
+      </div>
+    </div>
+
+    <div id="trainHead" class="trainhead" hidden>
+      <div class="num" id="trainNumber"></div>
+      <div class="nm" id="trainName"></div>
+      <div class="meta" id="trainMeta"></div>
+    </div>
+
+    <div id="routeWrap" class="routewrap" hidden>
+      <h2>Route <span class="muted" id="stopCount"></span></h2>
+      <ol id="route" class="route"></ol>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="viewbar">
+      <div class="segmented" role="group" aria-label="view">
+        <button id="view2d" class="seg active">Map</button>
+        <button id="view3d" class="seg">3D follow</button>
+      </div>
+      <label class="check"><input id="follow2d" type="checkbox"> keep the map on the train</label>
+      <span class="hint" id="viewHint"></span>
+    </div>
+
+    <div class="stage">
+      <div id="map"></div>
+      <div id="map3d" hidden></div>
+    </div>
+
+    <section id="panel" class="panel" hidden>
+      <div class="controls">
+        <div class="control">
+          <label for="delay">Delay <output id="delayOut">0 min</output></label>
+          <input id="delay" type="range" min="-30" max="180" step="5" value="0">
+          <div class="row">
+            <button id="delayDown" class="mini">-15</button>
+            <button id="delayReset" class="mini">0</button>
+            <button id="delayUp" class="mini">+15</button>
+          </div>
+        </div>
+        <div class="control">
+          <label for="clock">Clock</label>
+          <div class="row">
+            <label class="check"><input id="freeze" type="checkbox"> freeze</label>
+            <input id="clock" type="time" value="12:00" step="60">
+            <button id="clockNow" class="mini">now</button>
+          </div>
+          <div class="clockline">showing <span id="clockShown">-</span> IST</div>
+        </div>
+        <div class="control grow">
+          <label>Journey progress</label>
+          <div class="progress">
+            <div class="progressfill" id="progressFill"></div>
+            <div class="progresstrain" id="progressTrain"></div>
+          </div>
+          <div class="clockline"><span id="progressText">-</span></div>
+        </div>
+      </div>
+
+      <div class="cards">
+        <div class="card">
+          <div class="k">Next station</div>
+          <div class="v" id="nextName">-</div>
+          <div class="s" id="nextCode"></div>
+        </div>
+        <div class="card">
+          <div class="k">Scheduled arrival</div>
+          <div class="v" id="schedArr">-</div>
+          <div class="s" id="schedDay"></div>
+        </div>
+        <div class="card">
+          <div class="k">Expected arrival</div>
+          <div class="v" id="expArr">-</div>
+          <div class="s" id="expDay"></div>
+        </div>
+        <div class="card">
+          <div class="k">Remaining</div>
+          <div class="v" id="remaining">-</div>
+          <div class="s" id="covered"></div>
+        </div>
+      </div>
+
+      <p class="status" id="status"></p>
+    </section>
+
+    <p class="empty" id="empty">Pick a train to see its route and where the schedule puts it right now.</p>
+  </main>
+
+</div>
+
+<script src="/ui/vendor/leaflet/leaflet.js"></script>
+<script src="/ui/vendor/maplibre/maplibre-gl.js"></script>
+<script src="/ui/app.js"></script>
+</body>
+</html>

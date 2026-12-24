@@ -1,0 +1,419 @@
+:root {
+  --bg: #0f1720;
+  --card: #182430;
+  --card-2: #1f2f3d;
+  --line: #2b3d4d;
+  --text: #e8eef4;
+  --muted: #8fa3b5;
+  --accent: #35c28b;
+  --accent-2: #f0b429;
+  --danger: #e2685f;
+  --early: #64a8f0;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+/* ---------- header, chip, the mandatory notice ---------- */
+
+header.top {
+  padding: 14px 20px 12px;
+  background: #101b25;
+  border-bottom: 1px solid var(--line);
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.brand {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.brand h1 { margin: 0; font-size: 22px; letter-spacing: .3px; }
+
+.brand .tag {
+  color: var(--muted);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+}
+
+.chip {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.chip.ok { color: #0d1a14; background: var(--accent); border-color: var(--accent); }
+.chip.late { color: #1d1608; background: var(--accent-2); border-color: var(--accent-2); }
+.chip.early { color: #08131f; background: var(--early); border-color: var(--early); }
+.chip.idle { color: var(--muted); }
+
+.disclaimer {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #c3d2df;
+  max-width: 1150px;
+}
+
+.disclaimer strong { color: var(--accent-2); }
+
+.attribution {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* ---------- layout ---------- */
+
+.layout {
+  display: grid;
+  grid-template-columns: 340px 1fr;
+  gap: 16px;
+  padding: 16px 20px 24px;
+  align-items: start;
+}
+
+.sidebar { display: flex; flex-direction: column; gap: 14px; }
+.main { display: flex; flex-direction: column; gap: 12px; }
+
+/* ---------- view switch ---------- */
+
+.viewbar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 30px;
+}
+
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--card);
+}
+
+.seg {
+  padding: 6px 14px;
+  font-size: 12px;
+  letter-spacing: .6px;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.seg.active { background: var(--card-2); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+
+.hint { font-size: 11px; color: var(--muted); }
+
+/* ---------- map stage ---------- */
+
+.stage {
+  position: relative;
+  height: 52vh;
+  min-height: 340px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+  background: #0b1219;
+}
+
+#map, #map3d {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+}
+
+#map3d canvas { outline: none; }
+
+/* ---------- picker ---------- */
+
+.picker label {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 4px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+input[type="search"], input[type="time"] {
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+  font-size: 14px;
+}
+
+input[type="search"]:focus, input[type="time"]:focus { outline: 1px solid var(--accent); }
+
+.results {
+  margin-top: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--card);
+}
+
+.results button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+}
+
+.results button:hover { background: var(--card-2); }
+.results .none { padding: 8px 10px; color: var(--muted); }
+
+.quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+
+.quick button {
+  font-size: 11px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.quick button:hover { color: var(--text); border-color: var(--accent); }
+
+/* ---------- train head + route ---------- */
+
+.trainhead {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.trainhead .num { font-size: 12px; color: var(--accent); letter-spacing: 1px; }
+.trainhead .nm { font-size: 17px; margin: 2px 0 6px; }
+.trainhead .meta { font-size: 12px; color: var(--muted); }
+
+.routewrap {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px 6px;
+  max-height: 56vh;
+  overflow: auto;
+}
+
+.routewrap h2 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.muted { color: var(--muted); font-weight: 400; letter-spacing: 0; }
+
+ol.route { list-style: none; margin: 0; padding: 0; }
+
+ol.route li {
+  display: grid;
+  grid-template-columns: 100px 1fr auto;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  align-items: baseline;
+}
+
+ol.route li:first-child { border-top: 0; }
+ol.route li.passed { color: var(--muted); }
+ol.route li.next { color: var(--accent); font-weight: 600; }
+ol.route li .t { font-variant-numeric: tabular-nums; white-space: nowrap; }
+ol.route li .c { color: var(--muted); font-size: 11px; font-weight: 400; }
+ol.route li .d { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* ---------- panel ---------- */
+
+.panel {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 14px 10px;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  align-items: flex-start;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.control label {
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.control output { color: var(--text); margin-left: 6px; }
+.control.grow { flex: 1; min-width: 220px; }
+
+input[type="range"] { width: 240px; accent-color: var(--accent); }
+
+.row { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+
+button.mini {
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--card-2);
+  color: var(--text);
+  cursor: pointer;
+}
+
+button.mini:hover { border-color: var(--accent); }
+
+.check { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+
+.clockline { font-size: 11px; color: var(--muted); margin-top: 6px; }
+
+.progress {
+  position: relative;
+  height: 8px;
+  margin-top: 12px;
+  border-radius: 999px;
+  background: var(--card-2);
+  border: 1px solid var(--line);
+}
+
+.progressfill {
+  height: 100%;
+  width: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2a9d76, var(--accent));
+  transition: width .9s linear;
+}
+
+.progresstrain {
+  position: absolute;
+  top: -4px;
+  left: 0;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  border-radius: 50%;
+  background: #eafff5;
+  border: 2px solid var(--accent);
+  transition: left .9s linear;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  padding-top: 12px;
+}
+
+.card { background: var(--card-2); border-radius: 10px; padding: 10px 12px; }
+
+.card .k {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--muted);
+}
+
+.card .v { font-size: 20px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.card .s { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+.status { margin: 10px 2px 2px; font-size: 12px; color: var(--muted); }
+.empty { color: var(--muted); padding: 8px 2px; }
+
+/* ---------- map bits ---------- */
+
+.stop-dot { fill: #0f1720; stroke: #6b879c; stroke-width: 1.5; }
+
+.train-marker {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid #0b1219;
+  box-shadow: 0 0 0 0 rgba(53, 194, 139, .7);
+  animation: pulse 2s infinite;
+}
+
+@keyframes pulse {
+  0% { box-shadow: 0 0 0 0 rgba(53, 194, 139, .55); }
+  70% { box-shadow: 0 0 0 14px rgba(53, 194, 139, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(53, 194, 139, 0); }
+}
+
+.leaflet-container { background: #0b1219; }
+.leaflet-popup-content { font-size: 12px; }
+
+/* ---------- the 3D train marker ---------- */
+
+.train-3d {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  pointer-events: none;
+}
+
+.train-3d-dot {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid #06231a;
+  box-shadow: 0 0 0 3px rgba(53, 194, 139, .28), 0 6px 10px rgba(0, 0, 0, .45);
+}
+
+.train-3d-nose {
+  position: absolute;
+  left: 50%;
+  top: -7px;
+  width: 0;
+  height: 0;
+  margin-left: -6px;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-bottom: 11px solid #eafff5;
+  transform-origin: 50% 20px;
+  transition: transform .9s linear;
+}
+
+.maplibregl-ctrl-attrib { font-size: 10px; }

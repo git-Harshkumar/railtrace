@@ -1,0 +1,16 @@
+# Render blueprint: one free Python web service, database built at deploy time.
+# The timetable file is 16 MB and not committed, so the build downloads it and
+# checks its sha256 before importing.
+services:
+  - type: web
+    name: railtrace
+    runtime: python
+    plan: free
+    buildCommand: >-
+      pip install -r requirements.txt &&
+      python3 scripts/fetch_data.py &&
+      python3 src/import_data.py
+    startCommand: uvicorn src.api:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"

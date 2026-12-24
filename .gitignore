@@ -1,0 +1,4 @@
+__pycache__/
+*.pyc
+var/timetable.db
+data/train_details_22122017.csv
