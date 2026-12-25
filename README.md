@@ -127,6 +127,27 @@ depends on a CDN. The only requests the page makes beyond the API are map tiles:
 OpenStreetMap raster tiles for the flat map and OpenFreeMap vector tiles for the 3D
 one, both free and both attributed in the map corner.
 
+### Follow me: this device as the train
+
+A real live feed is not available here and scraping one would not be legal. What
+is available is the visitor's own phone: if you are on the train, your location
+*is* the train's position. **Follow me** in the panel asks the browser for
+geolocation and snaps each fix onto the selected train's route line, segment by
+segment. When the snapped point is within 5 km of the line it becomes the train:
+the marker in both views, the current leg, the progress bar, the remaining
+distance and the 3D camera all follow it, and the panel switches from scheduled
+to live and says the position is this device's, not Indian Railways'.
+
+It falls back to the scheduled position, and says which of these it is, when the
+fix is more than 5 km from the line (it names the distance), the fix is more than
+45 s old, the reported accuracy is worse than 1.5 km, permission is denied, the
+browser has no geolocation, or no fix arrives at all.
+
+The location never leaves the browser: while it is live the page makes no
+position request at all, and nothing about the fix is logged or stored. The
+panel says that too. `?follow=1` switches it on at load, which is how the
+screenshots of it are taken.
+
 ### What the 3D view is, and is not
 
 It is the same scheduled position seen from a tilted camera that follows the
@@ -219,4 +240,6 @@ Found by `scripts/*.py` and recorded in `import_runs.note`:
 
 No live running status, no scraping of NTES, and nothing named after IRCTC or
 Indian Railways. `src/api.py` serves read-only JSON; there is no write path at all.
-The train's position is a scheduled position, which is what the page says.
+The train's position is a scheduled position, which is what the page says -
+except with Follow me on, where it is the visitor's own device position and the
+page says that instead.
