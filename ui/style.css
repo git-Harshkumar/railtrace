@@ -417,3 +417,121 @@ button.mini:hover { border-color: var(--accent); }
 }
 
 .maplibregl-ctrl-attrib { font-size: 10px; }
+
+/* ---------- follow me: the one live signal on the page ---------- */
+
+.livebar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+}
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.switch input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.switchtrack {
+  position: relative;
+  width: 40px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--card-2);
+  border: 1px solid var(--line);
+  transition: background .15s, border-color .15s;
+}
+
+.switchknob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform .15s, background .15s;
+}
+
+.switch input:checked + .switchtrack { background: #10362a; border-color: var(--accent); }
+.switch input:checked + .switchtrack .switchknob { transform: translateX(18px); background: var(--accent); }
+.switch input:focus-visible + .switchtrack { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.switchtext {
+  font-size: 12px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.livebadge {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  background: var(--card-2);
+  white-space: nowrap;
+}
+
+.livebadge.live { color: #06131f; background: var(--early); border-color: var(--early); }
+.livebadge.wait { color: var(--text); border-color: var(--early); }
+.livebadge.warn { color: var(--accent-2); border-color: var(--accent-2); }
+.livebadge.sched { color: var(--muted); }
+
+.livefine {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.livenote {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #c3d2df;
+  max-width: 900px;
+}
+
+.livenote strong { color: var(--text); }
+
+/* when the device is the train, the whole panel says so */
+.panel.live { border-color: var(--early); box-shadow: inset 0 0 0 1px rgba(100, 168, 240, .25); }
+.panel.live .progressfill { background: linear-gradient(90deg, #2f6ea8, var(--early)); }
+.panel.live .progresstrain { border-color: var(--early); background: #eaf3ff; }
+.panel.live .card { background: #1b2a3a; }
+
+.chip.live { color: #06131f; background: var(--early); border-color: var(--early); }
+
+/* the marker changes colour when the position is the visitor's own */
+.train-marker.is-live { background: var(--early); animation: pulse-live 2s infinite; }
+.train-3d.is-live .train-3d-dot {
+  background: var(--early);
+  border-color: #06131f;
+  box-shadow: 0 0 0 3px rgba(100, 168, 240, .3), 0 6px 10px rgba(0, 0, 0, .45);
+}
+.train-3d.is-live .train-3d-nose { border-bottom-color: #eaf3ff; }
+
+@keyframes pulse-live {
+  0% { box-shadow: 0 0 0 0 rgba(100, 168, 240, .55); }
+  70% { box-shadow: 0 0 0 14px rgba(100, 168, 240, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(100, 168, 240, 0); }
+}
+
+/* the delay slider has nothing to shift while the device is the train */
+.control.is-off { opacity: .45; }
+.control.is-off input, .control.is-off button { cursor: not-allowed; }

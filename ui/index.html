@@ -23,6 +23,9 @@
     There is no feed here: the dot is where the 1 November 2017 timetable says the train should
     be at this minute, with any delay you dial in. The 3D view is the same scheduled position on a
     tilted map, and the line between stations is drawn stop to stop, not along the rails.
+    <strong>Follow me</strong> is the one exception to that, and only when you switch it on:
+    if you are on the train, this device's own location becomes the train's position, in this
+    browser tab and nowhere else.
     It is unofficial and not connected to, or endorsed by, Indian Railways or IRCTC.
     <span id="attribution" class="attribution"></span>
   </p>
@@ -71,6 +74,21 @@
     </div>
 
     <section id="panel" class="panel" hidden>
+      <div class="livebar">
+        <label class="switch" for="follow">
+          <input id="follow" type="checkbox">
+          <span class="switchtrack" aria-hidden="true"><span class="switchknob"></span></span>
+          <span class="switchtext">Follow me</span>
+        </label>
+        <span class="livebadge sched" id="liveBadge">scheduled</span>
+        <span class="livefine" id="liveFine"></span>
+      </div>
+      <p class="livenote" id="liveNote">
+        The position is scheduled: it comes from the 2017 timetable and the clock. If you are on
+        the train, switch <strong>Follow me</strong> on and this device's own location becomes the
+        train's position.
+      </p>
+
       <div class="controls">
         <div class="control">
           <label for="delay">Delay <output id="delayOut">0 min</output></label>
