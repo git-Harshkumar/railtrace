@@ -22,6 +22,59 @@ except Exception:  # noqa: BLE001
     IST = timezone(timedelta(hours=5, minutes=30))
 
 
+WEEKDAY_INDEX = {"M": 0, "Tu": 1, "W": 2, "Th": 3, "F": 4, "Sa": 5, "Su": 6}
+WEEKDAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def parse_running_days(text: str | None) -> set[int] | None:
+    """Turn the book's running-days cell into weekday numbers.
+
+    'Daily' -> all seven. 'Except Th' -> every day but Thursday. 'M,Tu,Th Sa,Su'
+    -> the days it names. Returns None when the cell is missing or unreadable, so
+    callers can tell "runs every day" from "we do not know".
+    """
+    if not text:
+        return None
+    t = text.strip().replace("\u00a0", " ")
+    if not t:
+        return None
+    low = t.lower()
+    if low == "daily":
+        return set(range(7))
+    except_days: set[int] = set()
+    if low.startswith("except"):
+        for tok in t.split()[1:]:
+            for part in tok.replace(",", " ").split():
+                key = part.strip().rstrip(",")
+                for k in (key, key.capitalize()):
+                    if k in WEEKDAY_INDEX:
+                        except_days.add(WEEKDAY_INDEX[k])
+        if not except_days:
+            return None
+        return set(range(7)) - except_days
+    days: set[int] = set()
+    for part in t.replace(",", " ").replace("/", " ").split():
+        key = part.strip()
+        if key in WEEKDAY_INDEX:
+            days.add(WEEKDAY_INDEX[key])
+        elif key.capitalize() in WEEKDAY_INDEX:
+            days.add(WEEKDAY_INDEX[key.capitalize()])
+    return days or None
+
+
+def runs_on_text(days: set[int] | None, raw: str | None = None) -> str:
+    if raw:
+        return raw
+    if days is None:
+        return "unknown"
+    if days == set(range(7)):
+        return "Daily"
+    if len(days) == 6:
+        missing = (set(range(7)) - days).pop()
+        return f"Except {WEEKDAY_NAMES[missing][:2]}"
+    return ", ".join(WEEKDAY_NAMES[d] for d in sorted(days))
+
+
 def parse_clock(value: str | None, now: datetime | None = None) -> datetime:
     """Accept 'HH:MM', an ISO timestamp, or nothing (meaning now, in IST)."""
     if now is None:
@@ -52,7 +105,7 @@ def _stop_view(s: dict) -> dict:
 
 
 def compute_position(stops: list[dict], origin_departure: str, delay_minutes: int,
-                     now: datetime) -> dict:
+                     now: datetime, running_days: str | None = None) -> dict:
     """stops must be ordered by seq and carry arrival_minute / departure_minute.
 
     Both columns are minutes from the origin's scheduled departure (0 at the
@@ -69,12 +122,37 @@ def compute_position(stops: list[dict], origin_departure: str, delay_minutes: in
 
     # Which run is in progress? The timetable has no dates, so try the run that
     # started today, yesterday, ... and take the most recent one still running.
+    runs = parse_running_days(running_days)
     elapsed = None
+    blocked_by_day = False
     for day in range(0, 10):
         candidate = now_minutes + day * 1440 - origin_clock - delay_minutes
-        if 0 <= candidate <= duration:
-            elapsed = candidate
-            break
+        if not (0 <= candidate <= duration):
+            continue
+        if runs is not None:
+            started_on = (now - timedelta(days=day)).weekday()
+            if started_on not in runs:
+                blocked_by_day = True
+                continue
+        elapsed = candidate
+        break
+
+    if elapsed is None and blocked_by_day:
+        today = WEEKDAY_NAMES[now.weekday()]
+        return {
+            "running": False,
+            "status": "does_not_run_today",
+            "delay_minutes": delay_minutes,
+            "at": now.isoformat(),
+            "runs_on": runs_on_text(runs, running_days),
+            "message": (f"This train does not run on {today}. "
+                        f"It runs {runs_on_text(runs, running_days)}."),
+            "next_departure_in_minutes": None,
+            "total_distance_km": total_distance,
+            "duration_minutes": duration,
+            "position": None, "leg": None, "next_station": None,
+            "remaining_distance_km": None, "distance_from_origin_km": None,
+        }
 
     if elapsed is None:
         next_in = origin_clock + delay_minutes - now_minutes
