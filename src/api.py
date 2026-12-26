@@ -52,6 +52,24 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
+def _col(row: Any, name: str, default: Any = None) -> Any:
+    """Read a column that older databases may not have yet."""
+    try:
+        return row[name]
+    except (IndexError, KeyError):
+        return default
+
+
+def _dataset(conn: sqlite3.Connection) -> dict[str, Any]:
+    row = conn.execute("SELECT * FROM dataset_snapshot ORDER BY id DESC LIMIT 1").fetchone()
+    if row is None:
+        return {"label": "the loaded timetable", "data_date": None, "provider": None, "title": None}
+    date = row["data_date"]
+    label = f"the timetable effective {date}" if date else "the loaded timetable"
+    return {"label": label, "data_date": date, "provider": row["provider"],
+            "title": row["resource_title"]}
+
+
 def error(status: int, code: str, message: str, **extra: Any) -> JSONResponse:
     body: dict[str, Any] = {"code": code, "message": message}
     body.update(extra)
@@ -150,6 +168,9 @@ class TrainOut(BaseModel):
     duration_minutes: int | None
     duration: str | None
     day_count: int
+    runs_on: str | None = Field(None, description="the book's running-days cell, e.g. 'Daily' or 'Except Th'")
+    source: str | None = Field(None, description="which dataset this row came from")
+    snapshot_date: str | None = Field(None, description="the timetable's effective date")
 
 
 class TrainDetail(TrainOut):
@@ -339,12 +360,13 @@ def train(number: str) -> Any:
     try:
         t = conn.execute("SELECT * FROM trains WHERE number = ?", (number.strip().upper(),)).fetchone()
         if t is None:
+            ds = _dataset(conn)
             near = conn.execute(
                 "SELECT number, name FROM trains WHERE number LIKE ? ORDER BY length(number), number LIMIT 5",
                 (f"{number.strip()}%",)).fetchall()
             return error(404, "train_not_found",
-                         f"No train numbered {number!r} in the 1 November 2017 timetable.",
-                         number_asked=number,
+                         f"No train numbered {number!r} in {ds['label']}.",
+                         number_asked=number, dataset=ds["label"],
                          suggestions=[{"number": r["number"], "name": r["name"]} for r in near])
         rows = conn.execute(
             """SELECT s.*, st.name AS station_name, st.latitude, st.longitude
@@ -365,13 +387,19 @@ def train(number: str) -> Any:
             departure_day=None if r["departure_day"] is None else r["departure_day"] + 1,
             arrival_minute=r["arrival_minute"], departure_minute=r["departure_minute"],
             halt_minutes=halt, distance_km=r["distance_km"]))
+    conn = connect()
+    try:
+        ds = _dataset(conn)
+    finally:
+        conn.close()
     return TrainDetail(
         number=t["number"], name=t["name"],
         origin=StationRef(code=t["origin_code"], name=t["origin_name"]),
         destination=StationRef(code=t["destination_code"], name=t["destination_name"]),
         stop_count=t["stop_count"], distance_km=t["distance_km"],
         duration_minutes=t["duration_minutes"], duration=duration_text(t["duration_minutes"]),
-        day_count=t["day_count"], stops=stops)
+        day_count=t["day_count"], stops=stops,
+        runs_on=_col(t, "running_days"), source=ds.get("title"), snapshot_date=ds["data_date"])
 
 
 @app.get("/trains/{number}/position",
@@ -394,9 +422,10 @@ def train_position(
         t = conn.execute("SELECT * FROM trains WHERE number = ?",
                          (number.strip().upper(),)).fetchone()
         if t is None:
+            ds = _dataset(conn)
             return error(404, "train_not_found",
-                         f"No train numbered {number!r} in the 1 November 2017 timetable.",
-                         number_asked=number)
+                         f"No train numbered {number!r} in {ds['label']}.",
+                         number_asked=number, dataset=ds["label"])
         rows = conn.execute(
             """SELECT s.seq, s.station_code, st.name AS station_name, st.latitude, st.longitude,
                       s.arrival_minute, s.departure_minute, s.distance_km
@@ -405,7 +434,8 @@ def train_position(
     finally:
         conn.close()
     payload = compute_position([dict(r) for r in rows], t["departs_origin"],
-                               delay_minutes, parse_clock(at))
+                               delay_minutes, parse_clock(at),
+                               running_days=_col(t, "running_days"))
     payload["train"] = {
         "number": t["number"], "name": t["name"],
         "origin": {"code": t["origin_code"], "name": t["origin_name"]},
@@ -413,8 +443,13 @@ def train_position(
         "departs_origin": hhmm(t["departs_origin"]),
         "arrives_destination": hhmm(t["arrives_destination"]),
     }
-    payload["source"] = ("scheduled position from the 1 November 2017 timetable; "
-                         "not live running information")
+    conn = connect()
+    try:
+        ds = _dataset(conn)
+    finally:
+        conn.close()
+    payload["runs_on"] = _col(t, "running_days")
+    payload["source"] = f"scheduled position from {ds['label']}; not live running information"
     return payload
 
 

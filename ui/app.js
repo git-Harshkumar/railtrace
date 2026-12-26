@@ -854,7 +854,13 @@ async function loadTrain(number) {
     startTimer();
     history.replaceState(null, '', `/ui/?train=${train.number}`);
   } catch (err) {
+    // A failed lookup must not leave the empty-state line on screen next to the
+    // error: hide it, and hide the route chrome that would otherwise show the
+    // previous train's stops.
+    $('empty').hidden = true;
     $('panel').hidden = false;
+    $('routeWrap').hidden = true;
+    $('trainHead').hidden = true;
     $('status').textContent = `No train ${number}: ${err.message}`;
   }
 }
@@ -954,6 +960,24 @@ async function boot() {
     const meta = await api('/meta');
     $('attribution').textContent =
       `${meta.attribution} Data snapshot: ${meta.data_date}, ${meta.file_sha256.slice(0, 12)}…`;
+    // Keep the banner honest about which timetable is loaded, and show the licence.
+    const lead = $('datasetLead');
+    if (lead && meta.data_date) {
+      lead.textContent =
+        `This is the ${meta.resource_title || 'loaded timetable'} and a scheduled position, `
+        + 'not live data.';
+    }
+    const dateSpan = $('datasetDate');
+    if (dateSpan && meta.data_date) dateSpan.textContent = meta.resource_title || meta.data_date;
+    const lic = $('licence');
+    if (lic && meta.licence_name) {
+      lic.textContent = `${meta.licence_name}. `;
+      const a = document.createElement('a');
+      a.href = meta.licence_url;
+      a.textContent = meta.licence_url;
+      a.rel = 'noopener';
+      lic.appendChild(a);
+    }
   } catch {
     $('attribution').textContent = ATTRIBUTION_FALLBACK;
   }

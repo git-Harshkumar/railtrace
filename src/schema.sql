@@ -51,7 +51,10 @@ CREATE TABLE IF NOT EXISTS trains (
     departs_origin       TEXT,
     arrives_destination  TEXT,
     duration_minutes     INTEGER,
-    day_count            INTEGER
+    day_count            INTEGER,
+    -- TAG additions (NULL for rows imported from the 2017 snapshot)
+    running_days         TEXT,     -- as the book prints it: 'Daily', 'Except Th', 'M,Tu,Th'
+    source_id            TEXT      -- points at sources.id; the importer refuses unverified ones
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS stops (
@@ -64,7 +67,10 @@ CREATE TABLE IF NOT EXISTS stops (
     departure_day    INTEGER,
     arrival_minute   INTEGER,   -- minutes from the origin departure, for route drawing
     departure_minute INTEGER,
-    distance_km      REAL NOT NULL,
+    distance_km      REAL NOT NULL,   -- cumulative, from station coordinates along the route
+    journey_day      INTEGER,         -- 1-based day of the run this stop falls on
+    halt_minutes     INTEGER,         -- departure minus arrival where the source prints both
+    tag_km           INTEGER,         -- the book's own km column: ordering cross-check only
     PRIMARY KEY (train_number, seq)
 ) STRICT, WITHOUT ROWID;
 
@@ -93,4 +99,22 @@ CREATE TABLE IF NOT EXISTS import_rejects (
     line_no INTEGER,
     reason  TEXT NOT NULL,
     raw     TEXT
+) STRICT;
+
+-- Every dataset row points at the source it came from. The importer refuses to
+-- build against a source whose licence text is missing or that nobody verified.
+CREATE TABLE IF NOT EXISTS sources (
+    id             TEXT PRIMARY KEY,
+    provider       TEXT NOT NULL,
+    title          TEXT NOT NULL,
+    catalogue_url  TEXT NOT NULL,
+    resource_url   TEXT NOT NULL,
+    data_date      TEXT NOT NULL,
+    licence_name   TEXT NOT NULL,
+    licence_url    TEXT NOT NULL,
+    licence_text   TEXT NOT NULL,
+    attribution    TEXT NOT NULL,
+    verified       INTEGER NOT NULL,
+    verified_note  TEXT,
+    recorded_at    TEXT NOT NULL
 ) STRICT;

@@ -19,14 +19,15 @@
     <div id="chip" class="chip" hidden><span id="chipText">-</span></div>
   </div>
   <p class="disclaimer" id="disclaimer">
-    <strong>This is a 2017 timetable and a scheduled position, not live data.</strong>
-    There is no feed here: the dot is where the 1 November 2017 timetable says the train should
-    be at this minute, with any delay you dial in. The 3D view is the same scheduled position on a
+    <strong id="datasetLead">This is a timetable-based scheduled position, not live data.</strong>
+    There is no feed here: the dot is where <span id="datasetDate">the timetable</span> says the
+    train should be at this minute, with any delay you dial in. The 3D view is the same scheduled position on a
     tilted map, and the line between stations is drawn stop to stop, not along the rails.
     <strong>Follow me</strong> is the one exception to that, and only when you switch it on:
     if you are on the train, this device's own location becomes the train's position, in this
     browser tab and nowhere else.
     It is unofficial and not connected to, or endorsed by, Indian Railways or IRCTC.
+    <span id="licence" class="attribution"></span>
     <span id="attribution" class="attribution"></span>
   </p>
 </header>
