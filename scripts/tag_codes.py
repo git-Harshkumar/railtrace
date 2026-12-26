@@ -16,7 +16,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_INDEX = ROOT / "tag" / "station_code_index.json"
+DEFAULT_INDEX = ROOT / "data" / "station_code_index.json"
 
 DROP_WORDS = ("JN", "JUNCTION", "CENTRAL", "TERMINUS", "TERMINAL", "CANTT",
               "CANTONMENT", "T", "H")

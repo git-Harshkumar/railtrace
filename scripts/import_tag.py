@@ -31,7 +31,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(ROOT / "tag"))
 sys.path.insert(0, str(ROOT / "src"))
 
 from tag_codes import CodeIndex, norm          # noqa: E402
@@ -108,8 +107,8 @@ def main() -> int:
         db_path.unlink()
 
     coords = load_coords(Path(args.coords))
-    ci = CodeIndex(tables_dir / "station_code_index.json")
-    alias_path = tables_dir / "station_aliases.json"
+    ci = CodeIndex(ROOT / "data" / "station_code_index.json")
+    alias_path = ROOT / "data" / "station_aliases.json"
     if alias_path.exists():
         for name, code in json.loads(alias_path.read_text(encoding="utf-8")).items():
             ci.add_alias(name, code)
