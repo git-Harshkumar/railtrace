@@ -103,15 +103,19 @@ console: a hero search, a departures and arrivals board for a station, a 3D
 scene of the route around the train, a telemetry rail, and a timeline of the
 whole run along the bottom.
 
-* **The 3D scene** is drawn on a canvas, not on map tiles: no key, no tile
-  server, no third-party geometry. Station coordinates are real, projected flat
-  in kilometres; the camera orbits the train at city scale, and the line is
-  drawn stop to stop. The buildings are scenery, seeded from station codes so the
-  same train always renders the same city, and the vertical scale is exaggerated
-  so they read at route scale. The page says both things on screen.
-* **Views** - 3D orbit (the default), cab view (low, looking along the track),
-  night view, and a 2D map on Leaflet over OpenStreetMap raster tiles. Only the
-  flat map makes a network request for map data.
+* **The 3D scene** is a real WebGL scene on three.js, vendored in
+  `ui/vendor/three/` so the page needs no CDN. A locomotive and four coaches,
+  modelled with shells, cabs, windscreens, window bands, doors, rounded roofs,
+  bogies, wheels, buffers, a pantograph and a headlight, run on rails with
+  sleepers, ballast, catenary masts and a platform at every stop inside the
+  window. The camera orbits in the train's own frame: **chase** behind it,
+  **cab** from the driver's side of the windscreen, **flyby** wide, and
+  **night** for the headlight. Repeated geometry is instanced (sleepers, masts,
+  buildings), and only the train casts a shadow.
+* **What is modelled and what is real** - the train, the track, the platforms
+  and the buildings are a model built for the scene. The stops and the line
+  between them are the timetable's, and the train's place on that line is the
+  API's position, not an animation. The scene says this on screen.
 * **The position** comes from `GET /trains/{number}/position`, which
   interpolates along the current leg using the timetable's distance column. The
   page polls it every ten seconds and walks the train along the leg between
@@ -132,8 +136,10 @@ whole run along the bottom.
   dataset title and the snapshot date are read from `GET /meta` at load, so the
   same build can be served from the 2017 snapshot or from a newer book.
 
-Leaflet 1.9.4 is vendored in `ui/vendor/`, so the flat map does not depend on a
-CDN. The 3D scene needs no library at all.
+Leaflet 1.9.4 and three.js r160 are vendored in `ui/vendor/`, so neither view
+depends on a CDN. `?view=cab|chase|flyby|night|map` opens straight into a
+camera, and `?mirror=1` keeps a 2D copy of the WebGL frame on top of the canvas
+for environments that will not composite a WebGL canvas into a page capture.
 
 ### Follow me: this device as the train
 

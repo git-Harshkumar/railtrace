@@ -73,9 +73,10 @@
     <div class="vignette" aria-hidden="true"></div>
 
     <div class="viewpills" role="group" aria-label="view">
-      <button class="vpill is-on" data-view="orbit">3D orbit</button>
-      <button class="vpill" data-view="cab">Cab view</button>
-      <button class="vpill" data-view="night">Night view</button>
+      <button class="vpill is-on" data-view="chase">Chase</button>
+      <button class="vpill" data-view="cab">Cab</button>
+      <button class="vpill" data-view="flyby">Flyby</button>
+      <button class="vpill" data-view="night">Night</button>
       <button class="vpill" data-view="map">2D map</button>
     </div>
 
@@ -105,8 +106,8 @@
     </div>
 
     <p class="scenenote" id="sceneNote">
-      Stylized view: station positions are real, the buildings are drawn for the scene and the
-      vertical scale is exaggerated. The line is stop to stop, not track geometry.
+      The train, track and platforms are a model. Station positions and the line between them are
+      the timetable's; everything beside the line is scenery, and the dataset has no rail geometry.
     </p>
   </section>
 
@@ -214,6 +215,7 @@
 </p>
 
 <script src="/ui/vendor/leaflet/leaflet.js"></script>
-<script src="/ui/app.js"></script>
+<script type="module" src="/ui/scene3d.js"></script>
+<script type="module" src="/ui/app.js"></script>
 </body>
 </html>

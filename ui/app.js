@@ -344,817 +344,48 @@ async function api(path) {
 
 /* ----------------------------------------------------------------- scene
  *
- * A canvas renderer, not a tile map: no keys, no network, no third-party
- * geometry. Station coordinates are real kilometres on a flat projection; the
- * camera orbits the train; buildings are scenery seeded from each station code
- * so the scene is identical on every load. Heights are exaggerated on purpose
- * and the page says so.
+ * The 3D view is a real WebGL scene (ui/scene3d.js, three.js vendored next to
+ * it). This file only feeds it: the route, and the position the API returned.
+ * The scene never computes a position of its own, and it says on screen what
+ * is real (station coordinates, the timetable's line) and what is scenery.
  */
 
-const Scene = {
-  cv: null, ctx: null, W: 1, H: 1, dpr: 1, focal: 800,
-  mode: 'orbit',
-  cam: { yaw: Math.PI, pitch: 0.58, dist: 6, fx: 0, fz: 0, fy: 0.5 },
-  goal: { yaw: Math.PI, pitch: 0.58, dist: 6, fx: 0, fz: 0, fy: 0.5 },
-  zoom: 1,
-  pts: [],
-  segments: [],
-  stations: [],
-  buildings: [],
-  total: 0,
-  train: { x: 0, z: 0, hx: 1, hz: 0, frac: 0, legSec: 0, visible: false, live: false },
-  stars: [],
-  drag: null,
-  last: 0,
-  raf: 0,
-  userYaw: 0,
+const View3D = {
   ready: false,
+  mode: 'chase',
+  pendingRoute: null,
+  pendingPosition: null,
 };
 
-function hashSeed(str) {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i += 1) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
-  return h >>> 0;
-}
-
-function rng(seed) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6D2B79F5) >>> 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-const KM_LAT = 110.574;
-
 function sceneInit() {
-  const cv = $('sceneCanvas');
-  Scene.cv = cv;
-  Scene.ctx = cv.getContext('2d');
-  const stars = rng(20261228);
-  Scene.stars = Array.from({ length: 120 }, () => ({
-    x: stars(), y: stars() * 0.55, r: 0.4 + stars() * 1.1, a: 0.15 + stars() * 0.5,
-  }));
-  const onResize = () => {
-    const r = cv.getBoundingClientRect();
-    Scene.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    Scene.W = Math.max(1, Math.round(r.width));
-    Scene.H = Math.max(1, Math.round(r.height));
-    cv.width = Math.round(Scene.W * Scene.dpr);
-    cv.height = Math.round(Scene.H * Scene.dpr);
-    Scene.ctx.setTransform(Scene.dpr, 0, 0, Scene.dpr, 0, 0);
-    Scene.focal = (Scene.H / 2) / Math.tan(rad(55) / 2);
-    drawScene();
-  };
-  window.addEventListener('resize', onResize);
-  if (window.ResizeObserver) new ResizeObserver(onResize).observe(cv);
-  onResize();
-
-  // drag to orbit, wheel to zoom, and nothing that needs a plugin
-  let lastX = 0;
-  cv.addEventListener('pointerdown', (e) => {
-    Scene.drag = { x: e.clientX, y: e.clientY, yaw: Scene.goal.yaw, pitch: Scene.goal.pitch };
-    cv.classList.add('dragging');
-    cv.setPointerCapture(e.pointerId);
+  const canvas = $('sceneCanvas');
+  if (!window.RailScene3D) return;   // boot() retries once the module is in
+  window.RailScene3D.init(canvas, (p) => {
+    const card = $('trainCard');
+    if (!card) return;
+    if (!p.visible || View3D.mode === 'map') {
+      card.hidden = true;
+      return;
+    }
+    card.hidden = false;
+    card.style.left = `${p.x}px`;
+    card.style.top = `${p.y}px`;
   });
-  cv.addEventListener('pointermove', (e) => {
-    if (!Scene.drag) return;
-    Scene.userYaw = (e.clientX - Scene.drag.x) * 0.006;
-    Scene.goal.yaw = Scene.drag.yaw + Scene.userYaw;
-    Scene.goal.pitch = Math.min(1.15, Math.max(0.12, Scene.drag.pitch + (e.clientY - Scene.drag.y) * 0.004));
-  });
-  const end = () => { Scene.drag = null; cv.classList.remove('dragging'); };
-  cv.addEventListener('pointerup', end);
-  cv.addEventListener('pointercancel', end);
-  cv.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    Scene.zoom = Math.min(4, Math.max(0.35, Scene.zoom * (e.deltaY > 0 ? 1.12 : 0.89)));
-    updateCamera(true);
-  }, { passive: false });
-
-  Scene.raf = requestAnimationFrame(frame);
+  View3D.ready = true;
+  if (View3D.pendingRoute) sceneSetRoute(View3D.pendingRoute);
+  if (View3D.pendingPosition) sceneSetTrain(View3D.pendingPosition);
 }
 
-/* Build the flat-km world from the train's own stops. */
 function sceneSetRoute(train) {
-  const placed = train.stops.filter((s) => s.latitude != null && s.longitude != null);
-  Scene.total = train.stops[train.stops.length - 1].distance_km || 0;
-  Scene.pts = [];
-  Scene.stations = [];
-  Scene.segments = [];
-  Scene.buildings = [];
-  if (!placed.length) { Scene.ready = false; return; }
-
-  let lat0 = 0; let lon0 = 0;
-  placed.forEach((s) => { lat0 += s.latitude; lon0 += s.longitude; });
-  lat0 /= placed.length; lon0 /= placed.length;
-  const kx = 111.320 * Math.cos(rad(lat0));
-  Scene.origin = { lat0, lon0, kx };
-  const P = (lat, lon) => ({ x: (lon - lon0) * kx, z: (lat - lat0) * KM_LAT });
-
-  Scene.pts = placed.map((s) => ({ ...P(s.latitude, s.longitude), stop: s }));
-  for (let i = 0; i + 1 < placed.length; i += 1) {
-    const a = Scene.pts[i];
-    const b = Scene.pts[i + 1];
-    Scene.segments.push({
-      a, b, distA: a.stop.distance_km, distB: b.stop.distance_km,
-      len: Math.hypot(b.x - a.x, b.z - a.z),
-    });
-  }
-  Scene.stations = Scene.pts.map((p, i) => ({ ...p, idx: i }));
-
-  // Towns around the stations are fixed for the train; the corridor between
-  // them is generated per kilometre cell around wherever the camera is, so a
-  // long route does not need every building in memory at once.
-  Scene.towns = [];
-  placed.forEach((st, i) => {
-    const r = rng(hashSeed(`town-${st.station_code}-${i}`));
-    const base = Scene.pts[i];
-    const n = 40 + Math.floor(r() * 20);
-    for (let k = 0; k < n; k += 1) {
-      const ang = r() * Math.PI * 2;
-      const rr = 0.15 + Math.pow(r(), 0.55) * 2.4;
-      const tall = r() < 0.2;
-      Scene.towns.push({
-        x: base.x + Math.cos(ang) * rr, z: base.z + Math.sin(ang) * rr,
-        h: tall ? 1.4 + r() * 1.1 : 0.35 + r() * 0.6,
-        w: 0.35 + r() * 0.6, seed: r(),
-      });
-    }
-  });
-  Scene.cells = new Map();
-  Scene.buildings = Scene.towns.slice();
-  Scene.sceneryAt = null;
-  Scene.ready = true;
-  Scene.snapNext = true;
-  updateCamera(true);
+  if (!View3D.ready) { View3D.pendingRoute = train; return; }
+  window.RailScene3D.setRoute(train);
+  View3D.pendingRoute = null;
 }
 
-const CELL_KM = 0.9;
-
-/* One deterministic block of buildings per kilometre cell, thinned out the
- * further the cell sits from the line. Cached, so panning back finds the same
- * city it left. */
-function cellBuildings(ci, cj) {
-  const key = `${ci}:${cj}`;
-  const hit = Scene.cells.get(key);
-  if (hit) return hit;
-  const cx = (ci + 0.5) * CELL_KM;
-  const cz = (cj + 0.5) * CELL_KM;
-  const near = nearestSegment(cx, cz);
-  const d = near ? near.d : 99;
-  let out = [];
-  if (d < 7) {
-    const r = rng(hashSeed(`cell-${ci}-${cj}`));
-    const density = d < 1.4 ? 2 : d < 3.2 ? 1 : 0.55;
-    const cores = 1 - d / 8;                     // taller the closer to the line
-    const count = Math.floor(density) + (r() < density % 1 ? 1 : 0);
-    for (let k = 0; k < count; k += 1) {
-      if (r() < 0.26) continue;                   // gaps: yards, parks, water
-      out.push({
-        x: cx + (r() - 0.5) * CELL_KM,
-        z: cz + (r() - 0.5) * CELL_KM,
-        h: 0.22 + Math.pow(r(), 1.9) * (0.9 + 1.9 * cores),
-        w: 0.2 + r() * 0.4,
-        seed: r(),
-      });
-    }
-  }
-  Scene.cells.set(key, out);
-  return out;
-}
-
-/* Rebuild the visible set when the camera has moved far enough to matter. */
-function rebuildScenery(force) {
-  const cx = Scene.cam.fx; const cz = Scene.cam.fz;
-  const reach = Scene.cam.dist * 2.6;
-  if (!force && Scene.sceneryAt) {
-    const moved = Math.hypot(cx - Scene.sceneryAt.x, cz - Scene.sceneryAt.z);
-    if (moved < 0.35 && Math.abs(Scene.cam.dist - Scene.sceneryAt.d) < Scene.cam.dist * 0.15) return;
-  }
-  Scene.sceneryAt = { x: cx, z: cz, d: Scene.cam.dist };
-  const out = Scene.towns.filter((b) => Math.hypot(b.x - cx, b.z - cz) < reach);
-  const i0 = Math.floor((cx - reach) / CELL_KM);
-  const i1 = Math.floor((cx + reach) / CELL_KM);
-  const j0 = Math.floor((cz - reach) / CELL_KM);
-  const j1 = Math.floor((cz + reach) / CELL_KM);
-  for (let i = i0; i <= i1; i += 1) {
-    for (let j = j0; j <= j1; j += 1) {
-      const list = cellBuildings(i, j);
-      for (const b of list) {
-        if (Math.hypot(b.x - cx, b.z - cz) < reach) out.push(b);
-      }
-    }
-  }
-  if (Scene.cells.size > 9000) Scene.cells.clear();
-  Scene.buildings = out;
-}
-
-/* World point of the train, from the leg the API put it on. */
 function sceneSetTrain(position) {
-  if (!position || !position.position || position.position.latitude == null) {
-    Scene.train.visible = false;
-    return;
-  }
-  const { lat0, lon0, kx } = Scene.origin;
-  const leg = position.leg;
-  const px = (position.position.longitude - lon0) * kx;
-  const pz = (position.position.latitude - lat0) * KM_LAT;
-  let hx = Scene.train.hx; let hz = Scene.train.hz;
-  if (leg && leg.from.latitude != null && leg.to.latitude != null) {
-    hx = (leg.to.longitude - leg.from.longitude) * kx;
-    hz = (leg.to.latitude - leg.from.latitude) * KM_LAT;
-    const l = Math.hypot(hx, hz) || 1;
-    hx /= l; hz /= l;
-    Scene.train.frac = leg.fraction || 0;
-    // how long the rest of this leg takes, so the train keeps moving between polls
-    const eta = position.next_station ? position.next_station.eta_minutes : 0;
-    Scene.train.legSec = Math.max(20, (eta || 30) * 60);
-  }
-  Scene.train.x = px;
-  Scene.train.z = pz;
-  Scene.train.hx = hx;
-  Scene.train.hz = hz;
-  Scene.train.visible = true;
-  Scene.train.live = !!position.live;
-  updateCamera(!!Scene.snapNext);
-  Scene.snapNext = false;
-}
-
-function updateCamera(snap) {
-  if (!Scene.ready) return;
-  const t = Scene.train;
-  const fx = t.visible ? t.x : Scene.pts[Math.floor(Scene.pts.length / 2)].x;
-  const fz = t.visible ? t.z : Scene.pts[Math.floor(Scene.pts.length / 2)].z;
-
-  // the leg the train is on decides how much of the route is in frame
-  let legKm = 40;
-  if (t.visible) {
-    const near = nearestSegment(t.x, t.z);
-    if (near) legKm = Math.max(2, near.len);
-  }
-  // the frame stays at city scale: the scene reads as a place, not a diagram
-  let dist = Math.min(8, Math.max(3.2, legKm * 0.3)) * Scene.zoom;
-  let pitch = 0.54;
-  const yaw = Math.atan2(t.hz, -t.hx) + Scene.userYaw;
-  // look a little ahead of the train, so it sits low in the frame with the
-  // route running on into the distance
-  let ox = 0; let oz = 0;
-  if (t.visible) { ox = t.hx * dist * 0.16; oz = t.hz * dist * 0.16; }
-
-  if (Scene.mode === 'cab') {
-    dist = 1.2 * Scene.zoom;
-    pitch = 0.14;
-    ox = t.hx * dist * 0.9; oz = t.hz * dist * 0.9;
-  } else if (Scene.mode === 'night') {
-    pitch = 0.42;
-  } else if (Scene.mode === 'map') {
-    return;
-  }
-  Scene.goal.fx = fx + ox; Scene.goal.fz = fz + oz;
-  Scene.goal.dist = dist; Scene.goal.pitch = pitch; Scene.goal.yaw = yaw;
-  Scene.goal.fy = dist * 0.055;
-  if (snap) {
-    Scene.cam.fx = fx + ox; Scene.cam.fz = fz + oz; Scene.cam.dist = dist;
-    Scene.cam.pitch = pitch; Scene.cam.yaw = yaw; Scene.cam.fy = dist * 0.055;
-  }
-}
-
-function nearestSegment(x, z) {
-  let best = null;
-  for (const s of Scene.segments) {
-    const dx = s.b.x - s.a.x; const dz = s.b.z - s.a.z;
-    const len2 = dx * dx + dz * dz;
-    let u = len2 === 0 ? 0 : ((x - s.a.x) * dx + (z - s.a.z) * dz) / len2;
-    u = Math.min(1, Math.max(0, u));
-    const d = Math.hypot(x - (s.a.x + u * dx), z - (s.a.z + u * dz));
-    if (!best || d < best.d) best = { d, len: s.len, s };
-  }
-  return best;
-}
-
-/* -------------------------------------------------------------- camera math */
-
-function makeCam() {
-  const c = Scene.cam;
-  const cp = Math.cos(c.pitch); const sp = Math.sin(c.pitch);
-  const cy = Math.cos(c.yaw); const sy = Math.sin(c.yaw);
-  const fy0 = c.fy || 0;
-  const px = c.fx + c.dist * sy * cp;
-  const py = fy0 + c.dist * sp;
-  const pz = c.fz + c.dist * cy * cp;
-  let fx = c.fx - px; let fy = fy0 - py; let fz = c.fz - pz;
-  const fl = Math.hypot(fx, fy, fz) || 1;
-  fx /= fl; fy /= fl; fz /= fl;
-  // right = up x forward
-  let rx = fz; let rz = -fx;
-  const rl = Math.hypot(rx, rz) || 1;
-  rx /= rl; rz /= rl;
-  // up' = forward x right
-  const ux = fy * rz - fz * 0;
-  const uy = fz * rx - fx * rz;
-  const uz = fx * 0 - fy * rx;
-  return { px, py, pz, fx, fy, fz, rx, rz, ux, uy, uz };
-}
-
-function project(cam, x, y, z) {
-  const vx = x - cam.px; const vy = y - cam.py; const vz = z - cam.pz;
-  const depth = vx * cam.fx + vy * cam.fy + vz * cam.fz;
-  if (depth < 0.05) return null;
-  const sx = vx * cam.rx + vz * cam.rz;
-  const sy = vx * cam.ux + vy * cam.uy + vz * cam.uz;
-  const k = Scene.focal / depth;
-  return { x: Scene.W / 2 + sx * k, y: Scene.H / 2 - sy * k, k, depth };
-}
-
-/* ---------------------------------------------------------------- drawing */
-
-function drawScene() {
-  const ctx = Scene.ctx;
-  if (!ctx) return;
-  const W = Scene.W; const H = Scene.H;
-  ctx.clearRect(0, 0, W, H);
-
-  const night = Scene.mode === 'night';
-  const sky = ctx.createLinearGradient(0, 0, 0, H);
-  if (night) {
-    sky.addColorStop(0, '#01030a'); sky.addColorStop(0.55, '#040c1a'); sky.addColorStop(1, '#02060e');
-  } else {
-    sky.addColorStop(0, '#03070f'); sky.addColorStop(0.42, '#071427');
-    sky.addColorStop(0.72, '#0a1e36'); sky.addColorStop(1, '#05101d');
-  }
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, W, H);
-
-  // stars
-  ctx.save();
-  for (const s of Scene.stars) {
-    ctx.globalAlpha = s.a * (night ? 1 : 0.55);
-    ctx.fillStyle = '#dff4ff';
-    ctx.beginPath();
-    ctx.arc(s.x * W, s.y * H, s.r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-
-  if (!Scene.ready) {
-    ctx.fillStyle = 'rgba(150,180,205,.6)';
-    ctx.font = '13px ui-monospace, monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('Pick a train to draw its route', W / 2, H / 2);
-    return;
-  }
-
-  const cam = makeCam();
-  const horizon = project(cam, Scene.cam.fx + cam.fx * 1e5, 0, Scene.cam.fz + cam.fz * 1e5);
-  const hy = horizon ? horizon.y : H * 0.42;
-
-  // ground
-  const ground = ctx.createLinearGradient(0, hy, 0, H);
-  ground.addColorStop(0, night ? '#04101f' : '#08182b');
-  ground.addColorStop(0.35, night ? '#020a15' : '#05101f');
-  ground.addColorStop(1, night ? '#01050c' : '#03080f');
-  ctx.fillStyle = ground;
-  ctx.fillRect(0, Math.max(0, hy), W, H - Math.max(0, hy));
-
-  // horizon haze
-  const haze = ctx.createLinearGradient(0, hy - 90, 0, hy + 40);
-  haze.addColorStop(0, 'rgba(40,120,190,0)');
-  haze.addColorStop(0.72, night ? 'rgba(30,90,150,.20)' : 'rgba(45,130,200,.26)');
-  haze.addColorStop(1, 'rgba(20,60,110,0)');
-  ctx.fillStyle = haze;
-  ctx.fillRect(0, hy - 90, W, 130);
-
-  const unit = Scene.cam.dist * 0.07;   // one height unit, in km
-  rebuildScenery(false);
-  drawGround(cam, night, hy);
-  drawBuildings(cam, unit, night, hy);
-  drawRoute(cam, night);
-  drawStations(cam, unit, night);
-  if (Scene.train.visible) drawTrain(cam, unit, night);
-  drawGlow(cam);
-}
-
-function drawGlow(cam) {
-  const ctx = Scene.ctx;
-  const p = Scene.train.visible
-    ? project(cam, Scene.train.x, 0, Scene.train.z)
-    : project(cam, Scene.cam.fx, 0, Scene.cam.fz);
-  if (!p) return;
-  const r = Math.min(Scene.W, Scene.H) * 0.55;
-  const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-  g.addColorStop(0, 'rgba(50,170,255,.13)');
-  g.addColorStop(0.45, 'rgba(40,130,210,.05)');
-  g.addColorStop(1, 'rgba(20,80,150,0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, Scene.W, Scene.H);
-}
-
-/* A faint grid on the ground plane, in the train's own frame: lines along the
- * track and lines across it. It is scenery, not survey data. */
-function drawGround(cam, night, hy) {
-  const ctx = Scene.ctx;
-  const seg = Scene.train.visible ? nearestSegment(Scene.train.x, Scene.train.z) : null;
-  const src = seg ? seg.s : Scene.segments[0];
-  if (!src) return;
-  const dx = src.b.x - src.a.x; const dz = src.b.z - src.a.z;
-  const l = Math.hypot(dx, dz) || 1;
-  const ux = dx / l; const uz = dz / l;
-  const cx = Scene.cam.fx; const cz = Scene.cam.fz;
-  const span = Scene.cam.dist * 3.2;
-  const step = Scene.cam.dist * 0.22;
-  ctx.save();
-  ctx.strokeStyle = night ? 'rgba(70,160,235,.1)' : 'rgba(85,175,245,.14)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let o = -span; o <= span; o += step) {
-    const p1 = project(cam, cx - ux * span - uz * o, 0, cz - uz * span + ux * o);
-    const p2 = project(cam, cx + ux * span - uz * o, 0, cz + uz * span + ux * o);
-    if (!p1 || !p2) continue;
-    ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y);
-  }
-  for (let o = -span; o <= span; o += step) {
-    const p1 = project(cam, cx + ux * o - uz * span, 0, cz + uz * o + ux * span);
-    const p2 = project(cam, cx + ux * o + uz * span, 0, cz + uz * o - ux * span);
-    if (!p1 || !p2) continue;
-    ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y);
-  }
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawRoute(cam, night) {
-  const ctx = Scene.ctx;
-  const half = Math.max(0.02, Scene.cam.dist * 0.012);
-  const near = Scene.train.visible ? nearestSegment(Scene.train.x, Scene.train.z) : null;
-  const activeSeg = near ? near.s : null;
-
-  // the roadbed: one polygon per segment, wide and dark
-  for (const s of Scene.segments) {
-    const dx = s.b.x - s.a.x; const dz = s.b.z - s.a.z;
-    const l = Math.hypot(dx, dz) || 1;
-    const nx = (-dz / l) * half; const nz = (dx / l) * half;
-    const a1 = project(cam, s.a.x + nx, 0, s.a.z + nz);
-    const a2 = project(cam, s.b.x + nx, 0, s.b.z + nz);
-    const a3 = project(cam, s.b.x - nx, 0, s.b.z - nz);
-    const a4 = project(cam, s.a.x - nx, 0, s.a.z - nz);
-    if (!a1 || !a2 || !a3 || !a4) continue;
-    ctx.beginPath();
-    ctx.moveTo(a1.x, a1.y); ctx.lineTo(a2.x, a2.y); ctx.lineTo(a3.x, a3.y); ctx.lineTo(a4.x, a4.y);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(10,26,44,.92)';
-    ctx.fill();
-  }
-
-  // the line itself, stop to stop, with one glow pass for the whole route
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.strokeStyle = night ? 'rgba(80,200,255,.42)' : 'rgba(90,210,255,.55)';
-  ctx.lineWidth = 2.2;
-  ctx.shadowColor = 'rgba(63,216,255,.85)';
-  ctx.shadowBlur = 14;
-  ctx.beginPath();
-  for (const s of Scene.segments) {
-    const a = project(cam, s.a.x, 0, s.a.z);
-    const b = project(cam, s.b.x, 0, s.b.z);
-    if (!a || !b) continue;
-    ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
-  }
-  ctx.stroke();
-  ctx.restore();
-
-  // the leg the train is on, brighter
-  if (activeSeg) {
-    const a = project(cam, activeSeg.a.x, 0, activeSeg.a.z);
-    const b = project(cam, activeSeg.b.x, 0, activeSeg.b.z);
-    if (a && b) {
-      ctx.save();
-      ctx.strokeStyle = '#c9f6ff';
-      ctx.lineWidth = 3;
-      ctx.shadowColor = '#3fd8ff';
-      ctx.shadowBlur = 18;
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
-      ctx.stroke();
-      ctx.restore();
-    }
-  }
-}
-
-function drawStations(cam, unit, night) {
-  const ctx = Scene.ctx;
-  const beam = Scene.cam.dist * 0.09;
-  const far = Scene.cam.dist * 1.6;
-  const labels = [];
-  for (const st of Scene.stations) {
-    const p = project(cam, st.x, 0, st.z);
-    if (!p) continue;
-    if (p.x < -160 || p.x > Scene.W + 160) continue;
-    const d = Math.hypot(st.x - Scene.cam.fx, st.z - Scene.cam.fz);
-    if (d > far) continue;
-    const top = project(cam, st.x, beam, st.z);
-    const fade = Math.max(0.12, 1 - d / far);
-    const isNext = state.position && state.position.next_station
-      && state.position.next_station.code === st.stop.station_code;
-
-    ctx.save();
-    const grad = ctx.createLinearGradient(p.x, p.y, top ? top.x : p.x, top ? top.y : p.y);
-    grad.addColorStop(0, `rgba(63,216,255,${0.55 * fade})`);
-    grad.addColorStop(1, 'rgba(63,216,255,0)');
-    ctx.strokeStyle = grad;
-    ctx.lineWidth = isNext ? 2.4 : 1.6;
-    ctx.beginPath();
-    ctx.moveTo(p.x, p.y);
-    ctx.lineTo(top ? top.x : p.x, top ? top.y : p.y - beam * 20);
-    ctx.stroke();
-
-    ctx.shadowColor = 'rgba(63,216,255,.9)';
-    ctx.shadowBlur = 14;
-    ctx.fillStyle = isNext ? '#bff4ff' : '#5fe0ff';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, isNext ? 5.5 : 4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    if (d < far * 0.72) labels.push({ st, p, top, fade, isNext });
-  }
-  // nearest labels last so they sit on top, capped so the scene stays readable
-  labels.sort((a, b) => b.p.y - a.p.y);
-  const shown = labels.slice(0, 9);
-  ctx.save();
-  ctx.textAlign = 'center';
-  for (const L of shown) {
-    const y = L.top ? L.top.y - 6 : L.p.y - 26;
-    ctx.globalAlpha = Math.min(1, L.fade * 1.5);
-    ctx.fillStyle = L.isNext ? '#eafaff' : 'rgba(206,232,250,.92)';
-    ctx.font = `${L.isNext ? '600 ' : ''}11px -apple-system, "Segoe UI", Roboto, sans-serif`;
-    ctx.fillText(L.st.stop.station_name.trim(), L.p.x, y);
-    ctx.fillStyle = L.isNext ? '#5fe0ff' : 'rgba(120,175,215,.75)';
-    ctx.font = '9px ui-monospace, monospace';
-    ctx.fillText(L.st.stop.station_code, L.p.x, y + 11);
-  }
-  ctx.restore();
-}
-
-function drawBuildings(cam, unit, night, hy) {
-  const ctx = Scene.ctx;
-  const D = Scene.cam.dist;
-  const reach = D * 2.4;
-  const list = [];
-  for (const b of Scene.buildings) {
-    const d = Math.hypot(b.x - Scene.cam.fx, b.z - Scene.cam.fz);
-    if (d > reach) continue;
-    list.push({ b, d });
-  }
-  // keep the nearest blocks, then paint them far to near
-  list.sort((p, q) => p.d - q.d);
-  if (list.length > 460) list.length = 460;
-  list.reverse();
-
-  const n = list.length;
-  for (let i = 0; i < n; i += 1) {
-    const b = list[i].b;
-    const h = b.h * D * 0.12;
-    const hw = b.w * D * 0.03;
-    const base = [
-      project(cam, b.x - hw, 0, b.z - hw), project(cam, b.x + hw, 0, b.z - hw),
-      project(cam, b.x + hw, 0, b.z + hw), project(cam, b.x - hw, 0, b.z + hw),
-    ];
-    const top = [
-      project(cam, b.x - hw, h, b.z - hw), project(cam, b.x + hw, h, b.z - hw),
-      project(cam, b.x + hw, h, b.z + hw), project(cam, b.x - hw, h, b.z + hw),
-    ];
-    if (base.some((p) => !p) || top.some((p) => !p)) continue;
-
-    const shade = 0.4 + b.seed * 0.6;
-
-    // contact shadow, so the block sits on the ground instead of floating
-    ctx.beginPath();
-    ctx.moveTo(base[0].x, base[0].y); ctx.lineTo(base[1].x, base[1].y);
-    ctx.lineTo(base[2].x, base[2].y); ctx.lineTo(base[3].x, base[3].y);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(1,4,9,.55)';
-    ctx.fill();
-
-    const body = night
-      ? `rgb(${Math.round(6 + 6 * shade)},${Math.round(14 + 12 * shade)},${Math.round(26 + 22 * shade)})`
-      : `rgb(${Math.round(9 + 10 * shade)},${Math.round(20 + 17 * shade)},${Math.round(36 + 30 * shade)})`;
-
-    for (let e = 0; e < 4; e += 1) {
-      const j = (e + 1) % 4;
-      const nrmX = (e === 0 || e === 3) ? -1 : 1;
-      const nrmZ = (e < 2) ? -1 : 1;
-      const fx2 = b.x + nrmX * hw;
-      const fz2 = b.z + nrmZ * hw;
-      if (nrmX * (cam.px - fx2) + nrmZ * (cam.pz - fz2) <= 0) continue;
-      ctx.beginPath();
-      ctx.moveTo(base[e].x, base[e].y);
-      ctx.lineTo(base[j].x, base[j].y);
-      ctx.lineTo(top[j].x, top[j].y);
-      ctx.lineTo(top[e].x, top[e].y);
-      ctx.closePath();
-      ctx.fillStyle = body;
-      ctx.fill();
-      ctx.strokeStyle = `rgba(96,190,255,${0.1 + b.seed * 0.16})`;
-      ctx.lineWidth = 0.7;
-      ctx.stroke();
-    }
-
-    ctx.beginPath();
-    ctx.moveTo(top[0].x, top[0].y); ctx.lineTo(top[1].x, top[1].y);
-    ctx.lineTo(top[2].x, top[2].y); ctx.lineTo(top[3].x, top[3].y);
-    ctx.closePath();
-    ctx.fillStyle = night ? 'rgba(18,40,66,1)' : 'rgba(24,52,84,1)';
-    ctx.fill();
-    ctx.strokeStyle = `rgba(120,215,255,${0.28 + b.seed * 0.3})`;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    const wpx = Math.abs(top[1].x - top[0].x);
-    const hpx = Math.abs(base[0].y - top[0].y);
-    if (wpx > 6 && hpx > 8 && i < 150) {
-      ctx.save();
-      ctx.globalAlpha = 0.6;
-      ctx.fillStyle = b.seed > 0.62 ? 'rgba(150,235,255,.85)' : 'rgba(255,200,130,.7)';
-      const rows = Math.min(9, Math.max(2, Math.round(hpx / 9)));
-      const x0 = Math.min(top[0].x, top[1].x) + wpx * 0.2;
-      const bw = Math.max(1, wpx * 0.6);
-      for (let r0 = 1; r0 <= rows; r0 += 1) {
-        const y = base[0].y - (hpx * r0) / (rows + 1);
-        ctx.fillRect(x0, y, bw, Math.max(1, hpx / (rows * 6)));
-      }
-      ctx.restore();
-    }
-  }
-}
-
-function drawTrain(cam, unit, night) {
-  const ctx = Scene.ctx;
-  const t = Scene.train;
-  const len = Scene.cam.dist * 0.072;
-  const wid = len * 0.34;
-  const hei = wid * 1.35;
-  const hx = t.hx; const hz = t.hz;
-  const nx = -hz; const nz = hx;
-
-  ctx.save();
-  // the wake: the leg already run, fading out behind the train
-  ctx.strokeStyle = t.live ? 'rgba(53,224,161,.55)' : 'rgba(190,245,255,.6)';
-  ctx.lineWidth = 3;
-  ctx.shadowColor = t.live ? '#35e0a1' : '#3fd8ff';
-  ctx.shadowBlur = 16;
-  ctx.beginPath();
-  let started = false;
-  for (let k = 3.4; k >= 0; k -= 0.2) {
-    const d = k * len;
-    const p = project(cam, t.x - hx * d, hei * 0.35, t.z - hz * d);
-    if (!p) continue;
-    if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y);
-  }
-  if (started) ctx.stroke();
-  ctx.restore();
-
-  // five coaches
-  for (let i = 4; i >= 0; i -= 1) {
-    const off = (i + 0.35) * len * 1.06;
-    const cx = t.x - hx * off;
-    const cz = t.z - hz * off;
-    const quad = [
-      [cx - hx * len / 2 - nx * wid / 2, cz - hz * len / 2 - nz * wid / 2],
-      [cx + hx * len / 2 - nx * wid / 2, cz + hz * len / 2 - nz * wid / 2],
-      [cx + hx * len / 2 + nx * wid / 2, cz + hz * len / 2 + nz * wid / 2],
-      [cx - hx * len / 2 + nx * wid / 2, cz - hz * len / 2 + nz * wid / 2],
-    ];
-    const base = quad.map(([x, z]) => project(cam, x, 0, z));
-    const top = quad.map(([x, z]) => project(cam, x, hei, z));
-    if (base.some((p) => !p) || top.some((p) => !p)) continue;
-
-    // sides
-    for (let e = 0; e < 4; e += 1) {
-      const j = (e + 1) % 4;
-      const mx = (quad[e][0] + quad[j][0]) / 2;
-      const mz = (quad[e][1] + quad[j][1]) / 2;
-      if ((cam.px - mx) * ((quad[e][0] + quad[j][0]) / 2 - cx)
-        + (cam.pz - mz) * ((quad[e][1] + quad[j][1]) / 2 - cz) <= 0) continue;
-      ctx.beginPath();
-      ctx.moveTo(base[e].x, base[e].y); ctx.lineTo(base[j].x, base[j].y);
-      ctx.lineTo(top[j].x, top[j].y); ctx.lineTo(top[e].x, top[e].y);
-      ctx.closePath();
-      const g2 = ctx.createLinearGradient(0, top[e].y, 0, base[e].y);
-      g2.addColorStop(0, i === 0 ? '#ffffff' : '#f2fbff');
-      g2.addColorStop(0.62, i === 0 ? '#e6f6ff' : '#dceffb');
-      g2.addColorStop(1, '#9dc3d8');
-      ctx.fillStyle = g2;
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(150,220,255,.75)';
-      ctx.lineWidth = 0.8;
-      ctx.stroke();
-      const wTop = 0.42; const wBot = 0.74;
-      ctx.beginPath();
-      ctx.moveTo(base[e].x + (top[e].x - base[e].x) * wTop, base[e].y + (top[e].y - base[e].y) * wTop);
-      ctx.lineTo(base[j].x + (top[j].x - base[j].x) * wTop, base[j].y + (top[j].y - base[j].y) * wTop);
-      ctx.lineTo(base[j].x + (top[j].x - base[j].x) * wBot, base[j].y + (top[j].y - base[j].y) * wBot);
-      ctx.lineTo(base[e].x + (top[e].x - base[e].x) * wBot, base[e].y + (top[e].y - base[e].y) * wBot);
-      ctx.closePath();
-      ctx.fillStyle = 'rgba(18,58,88,.92)';
-      ctx.fill();
-    }
-    // roof
-    ctx.beginPath();
-    ctx.moveTo(top[0].x, top[0].y); ctx.lineTo(top[1].x, top[1].y);
-    ctx.lineTo(top[2].x, top[2].y); ctx.lineTo(top[3].x, top[3].y);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(248,253,255,.99)';
-    ctx.fill();
-
-  }
-
-  // headlight
-  const nose = project(cam, t.x + hx * len * 0.9, hei * 0.4, t.z + hz * len * 0.9);
-  if (nose) {
-    const r = Math.max(14, Math.min(70, 90 * (nose.k / Scene.focal) * 3));
-    const g = ctx.createRadialGradient(nose.x, nose.y, 0, nose.x, nose.y, r);
-    g.addColorStop(0, t.live ? 'rgba(53,224,161,.85)' : 'rgba(210,248,255,.9)');
-    g.addColorStop(0.35, t.live ? 'rgba(53,224,161,.25)' : 'rgba(120,225,255,.28)');
-    g.addColorStop(1, 'rgba(63,216,255,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(nose.x, nose.y, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-/* ------------------------------------------------------------------ loop */
-
-function frame(ts) {
-  Scene.raf = requestAnimationFrame(frame);
-  const now = ts || 0;
-  const dt = Math.min(0.1, (now - (Scene.last || now)) / 1000);
-  Scene.last = now;
-  if (!Scene.cv || Scene.mode === 'map') return;
-  if (document.hidden) return;
-
-  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  // ease the camera
-  const k = 1 - Math.exp(-dt * 3.2);
-  Scene.cam.fx += (Scene.goal.fx - Scene.cam.fx) * k;
-  Scene.cam.fz += (Scene.goal.fz - Scene.cam.fz) * k;
-  Scene.cam.dist += (Scene.goal.dist - Scene.cam.dist) * k;
-  Scene.cam.pitch += (Scene.goal.pitch - Scene.cam.pitch) * k;
-  Scene.cam.yaw += (Scene.goal.yaw - Scene.cam.yaw) * k;
-  Scene.cam.fy += ((Scene.goal.fy || 0) - (Scene.cam.fy || 0)) * k;
-
-  // advance the train along its leg at the timetable's own pace, so it keeps
-  // moving between polls without inventing anything: the leg's remaining time
-  // is what the API returned
-  if (Scene.train.visible && !reduce && Scene.train.legSec > 0) {
-    const step = dt / Scene.train.legSec;
-    const f = Math.min(1, Scene.train.frac + step);
-    Scene.train.frac = f;
-  }
-  if (Scene.train.visible) {
-    const seg = currentSegment();
-    if (seg) {
-      Scene.train.x = seg.a.x + (seg.b.x - seg.a.x) * Scene.train.frac;
-      Scene.train.z = seg.a.z + (seg.b.z - seg.a.z) * Scene.train.frac;
-    }
-  }
-
-  drawScene();
-  placeTrainCard();
-}
-
-function currentSegment() {
-  if (!Scene.segments.length || !state.position || !state.position.leg) return null;
-  const legNo = state.position.leg.number;
-  const from = state.position.leg.from;
-  const to = state.position.leg.to;
-  let found = null;
-  for (const s of Scene.segments) {
-    if (s.a.stop.station_code === from.code && s.b.stop.station_code === to.code) { found = s; break; }
-  }
-  if (!found && legNo) found = Scene.segments[Math.min(Scene.segments.length - 1, legNo - 1)] || null;
-  return found;
-}
-
-function placeTrainCard() {
-  const card = $('trainCard');
-  if (!card || !Scene.ready || !Scene.train.visible || Scene.mode === 'map') {
-    if (card) card.hidden = true;
-    return;
-  }
-  const p = project(makeCam(), Scene.train.x, Scene.cam.dist * 0.02, Scene.train.z);
-  if (!p || p.x < 70 || p.x > Scene.W - 70 || p.y < 150 || p.y > Scene.H - 20) {
-    card.hidden = true;
-    return;
-  }
-  card.hidden = false;
-  card.style.left = `${p.x}px`;
-  card.style.top = `${p.y}px`;
+  if (!View3D.ready) { View3D.pendingPosition = position; return; }
+  window.RailScene3D.setTrain(position);
+  View3D.pendingPosition = null;
 }
 
 /* ------------------------------------------------------------------ data */
@@ -1169,8 +400,6 @@ async function loadTrain(number, opts = {}) {
     state.train = train;
     $('results').hidden = true;
     $('q').value = '';
-    Scene.zoom = 1;
-    Scene.userYaw = 0;
     sceneSetRoute(train);
     const legIdx = 0;
     renderBoardFor({ code: train.origin.code, name: train.origin.name });
@@ -1509,7 +738,7 @@ function initMap() {
 }
 
 function renderMap() {
-  if (Scene.mode !== 'map' || !state.map || !state.train) return;
+  if (View3D.mode !== 'map' || !state.map || !state.train) return;
   const placed = placedStops();
   const coords = placed.map((s) => [s.latitude, s.longitude]);
   state.layers.route.setLatLngs(coords);
@@ -1583,20 +812,22 @@ async function doSearch(q) {
 /* ---------------------------------------------------------------- views */
 
 function setView(mode) {
-  Scene.mode = mode;
+  View3D.mode = mode;
   document.querySelectorAll('.vpill').forEach((b) => {
     b.classList.toggle('is-on', b.dataset.view === mode);
   });
   const isMap = mode === 'map';
   $('map').hidden = !isMap;
   $('sceneCanvas').style.display = isMap ? 'none' : 'block';
-  $('trainCard').hidden = isMap;
   if (isMap) {
+    $('trainCard').hidden = true;
     initMap();
     renderMap();
-  } else {
-    Scene.userYaw = 0;
-    updateCamera(true);
+    return;
+  }
+  if (View3D.ready) {
+    window.RailScene3D.resize();
+    window.RailScene3D.setMode(mode);
   }
 }
 
@@ -1737,6 +968,13 @@ async function boot() {
   }
   await loadTrain(chosen || DEFAULT_TRAINS[0], { silent: true });
   $('clockChip').textContent = clockText(pageClockMinutes());
+
+  // deep link: ?view=cab|chase|flyby|night|map, and ?delay=N
+  const params = new URLSearchParams(location.search);
+  const view = params.get('view');
+  if (view && ['cab', 'chase', 'flyby', 'night', 'map'].includes(view)) setView(view);
+  const d = Number(params.get('delay'));
+  if (Number.isFinite(d) && d !== 0) setDelay(d);
 
   clearInterval(state.timer);
   state.timer = setInterval(tick, 10000);
