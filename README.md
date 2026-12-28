@@ -98,34 +98,42 @@ loses the difference between a station and a train:
 
 ## The UI
 
-`GET /ui/` (or `/`, which redirects) serves a single page: search or pick a train,
-the route with every stop, and two views of where the schedule puts the train.
+`GET /ui/` (or `/`, which redirects) serves one page built as an operations
+console: a hero search, a departures and arrivals board for a station, a 3D
+scene of the route around the train, a telemetry rail, and a timeline of the
+whole run along the bottom.
 
-* **Map** - Leaflet over OpenStreetMap raster tiles. The route is drawn stop to
-  stop, the part already covered is bright green, the leg the train is on is
-  brighter still, and the marker pulses at the computed position
-* **3D follow** - MapLibre GL over OpenFreeMap vector tiles (free, no key, no
-  account), pitched 60 degrees and zoomed to 14.4, with the camera locked on the
-  train and rotated to the direction of travel. Buildings are extruded from the
-  tiles; where a tile carries no height the layer falls back to a 12 m block, so
-  towns still read as 3D. The same three lines are drawn as a GeoJSON overlay
-* the position in both views comes from `GET /trains/{number}/position`, which
+* **The 3D scene** is drawn on a canvas, not on map tiles: no key, no tile
+  server, no third-party geometry. Station coordinates are real, projected flat
+  in kilometres; the camera orbits the train at city scale, and the line is
+  drawn stop to stop. The buildings are scenery, seeded from station codes so the
+  same train always renders the same city, and the vertical scale is exaggerated
+  so they read at route scale. The page says both things on screen.
+* **Views** - 3D orbit (the default), cab view (low, looking along the track),
+  night view, and a 2D map on Leaflet over OpenStreetMap raster tiles. Only the
+  flat map makes a network request for map data.
+* **The position** comes from `GET /trains/{number}/position`, which
   interpolates along the current leg using the timetable's distance column. The
-  page polls it once a second; nothing is stored and nothing is animated
-  client-side, so the panel and the dot always agree with the API
-* the delay slider shifts the whole schedule: at 23:00 with no delay, 12951 is 49%
-  of the way from Vadodara to Ratlam; with +45 minutes it is 25% of the way and the
-  expected arrival moves from 00:37 to 01:22
-* the notice at the top (2017 timetable, scheduled position, not live data, the
-  3D line being station-to-station, plus the GODL attribution) is fixed in the
-  header and visible without scrolling
-* `?train=12951&at=23:00&delay=45&freeze=1&view=3d` opens straight into a state,
-  which is how the screenshots and the checks are taken
+  page polls it every ten seconds and walks the train along the leg between
+  polls at the leg's own remaining time, so the movement is the timetable's, not
+  an animation's.
+* **The speed gauge** is the one number the page computes itself: the
+  timetable's distance over the timetable's time for the leg the train is on.
+  It is labelled "scheduled average" wherever it appears. The timetable has no
+  occupancy, load or sensor column, so the panel shows none, and says so.
+* **The departures board** is `GET /stations/{code}` for the train's origin or
+  next stop, sorted by the timetable's own times. A row is never marked "on
+  time": the timetable does not know that, so rows read `SCHEDULED`, `EARLIER`,
+  or `SHOWING` for the train on screen.
+* **The delay control** shifts the whole schedule: at 23:00 with no delay, 12951
+  is 49% of the way from Vadodara to Ratlam; with +45 minutes it is 25% of the
+  way and the expected arrival moves from 00:37 to 01:22.
+* **The dataset** is not hardcoded anywhere in the page. The attribution, the
+  dataset title and the snapshot date are read from `GET /meta` at load, so the
+  same build can be served from the 2017 snapshot or from a newer book.
 
-Leaflet 1.9.4 and MapLibre GL 4.7.1 are vendored in `ui/vendor/`, so neither view
-depends on a CDN. The only requests the page makes beyond the API are map tiles:
-OpenStreetMap raster tiles for the flat map and OpenFreeMap vector tiles for the 3D
-one, both free and both attributed in the map corner.
+Leaflet 1.9.4 is vendored in `ui/vendor/`, so the flat map does not depend on a
+CDN. The 3D scene needs no library at all.
 
 ### Follow me: this device as the train
 
@@ -148,14 +156,16 @@ position request at all, and nothing about the fix is logged or stored. The
 panel says that too. `?follow=1` switches it on at load, which is how the
 screenshots of it are taken.
 
-### What the 3D view is, and is not
+### What the 3D scene is, and is not
 
-It is the same scheduled position seen from a tilted camera that follows the
-train. It is not terrain, it is not the track, and the buildings are the map's
-own data, not the Railways'. Where the straight line between two stations crosses
-something the railway does not - a creek, a hill, a city block - the dot will
-too, because the dataset has no track geometry to follow. The line is drawn stop
-to stop and the code says so where it is built.
+It is the same scheduled position seen from a camera that follows the train. It
+is not terrain, it is not the track, and the buildings are not real buildings:
+they are scenery generated from station codes, with exaggerated heights, drawn
+to give the route a place to sit in. Where the straight line between two
+stations crosses something the railway does not - a creek, a hill, a city block -
+the line will too, because the dataset has no track geometry to follow. The line
+is drawn stop to stop, the scene is labelled as stylized on the page, and the
+code says so where it is built.
 
 ## Running it
 

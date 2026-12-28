@@ -3,79 +3,186 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RailTrace - scheduled train positions</title>
+<meta name="theme-color" content="#050a13">
+<title>RailTrace - where the timetable puts a train</title>
 <link rel="stylesheet" href="/ui/vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="/ui/vendor/maplibre/maplibre-gl.css">
 <link rel="stylesheet" href="/ui/style.css">
 </head>
 <body>
 
-<header class="top">
-  <div class="bar">
-    <div class="brand">
-      <h1>RailTrace</h1>
-      <span class="tag">scheduled positions, not live tracking</span>
-    </div>
-    <div id="chip" class="chip" hidden><span id="chipText">-</span></div>
+<header class="topbar">
+  <a class="brand" href="/ui/" aria-label="RailTrace home">
+    <span class="brandmark" aria-hidden="true">
+      <svg viewBox="0 0 40 40" width="34" height="34">
+        <defs>
+          <linearGradient id="bm" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#6ff0ff"/><stop offset="1" stop-color="#2a7dff"/>
+          </linearGradient>
+        </defs>
+        <path d="M8 26 L20 6 L32 26 Z" fill="none" stroke="url(#bm)" stroke-width="2" stroke-linejoin="round"/>
+        <path d="M13 26 L20 14 L27 26" fill="none" stroke="url(#bm)" stroke-width="1.4" opacity=".7"/>
+        <circle cx="20" cy="30" r="2.6" fill="#6ff0ff"/>
+        <path d="M6 34 H34" stroke="url(#bm)" stroke-width="1.6" stroke-linecap="round" opacity=".85"/>
+      </svg>
+    </span>
+    <span class="brandtext">
+      <span class="brandname">RailTrace<span class="brand3d">3D</span></span>
+      <span class="brandsub">scheduled positions</span>
+    </span>
+  </a>
+  <span id="topBadge" class="pill pill-sched">SCHEDULED</span>
+
+  <nav class="nav" aria-label="sections">
+    <button class="navitem is-on" data-jump="scene">Network map</button>
+    <button class="navitem" data-jump="board">Departures board</button>
+    <button class="navitem" data-jump="telemetry">Train tracker</button>
+    <button class="navitem" data-jump="dock">Route timeline</button>
+  </nav>
+
+  <div class="topright">
+    <div class="chip" id="datasetChip" title="the timetable every number on this page comes from">-</div>
+    <div class="chip chip-clock"><span class="dot" aria-hidden="true"></span><span id="clockChip">--:--</span> IST</div>
+    <button id="followChip" class="chip chip-btn" aria-pressed="false">Follow me</button>
   </div>
-  <p class="disclaimer" id="disclaimer">
-    <strong id="datasetLead">This is a timetable-based scheduled position, not live data.</strong>
-    There is no feed here: the dot is where <span id="datasetDate">the timetable</span> says the
-    train should be at this minute, with any delay you dial in. The 3D view is the same scheduled position on a
-    tilted map, and the line between stations is drawn stop to stop, not along the rails.
-    <strong>Follow me</strong> is the one exception to that, and only when you switch it on:
-    if you are on the train, this device's own location becomes the train's position, in this
-    browser tab and nowhere else.
-    It is unofficial and not connected to, or endorsed by, Indian Railways or IRCTC.
-    <span id="licence" class="attribution"></span>
-    <span id="attribution" class="attribution"></span>
-  </p>
 </header>
 
-<div class="layout">
+<main class="shell">
 
-  <aside class="sidebar">
-    <div class="picker">
-      <label for="q">Find a train</label>
-      <input id="q" type="search" placeholder="number or name, e.g. 12951 or rajdhani" autocomplete="off">
-      <div id="results" class="results" hidden></div>
-      <div class="quick">
-        <button data-train="12951">12951 Mumbai Rajdhani</button>
-        <button data-train="12301">12301 Howrah Rajdhani</button>
-        <button data-train="12621">12621 Tamil Nadu Exp</button>
-        <button data-train="12002">12002 Bhopal Shatabdi</button>
+  <!-- ---------------------------------------------------------- left rail -->
+  <aside class="rail rail-left" id="board">
+    <div class="panel-head">
+      <h2>Departures &amp; arrivals<span class="sub" id="boardStation">-</span></h2>
+      <div class="tabs" role="tablist">
+        <button class="tab is-on" data-tab="dep" role="tab">Departures</button>
+        <button class="tab" data-tab="arr" role="tab">Arrivals</button>
+        <button class="tab" data-tab="route" role="tab">Stops</button>
       </div>
     </div>
-
-    <div id="trainHead" class="trainhead" hidden>
-      <div class="num" id="trainNumber"></div>
-      <div class="nm" id="trainName"></div>
-      <div class="meta" id="trainMeta"></div>
+    <div class="board" id="boardBody" aria-live="polite">
+      <div class="board-empty">Loading the timetable...</div>
     </div>
-
-    <div id="routeWrap" class="routewrap" hidden>
-      <h2>Route <span class="muted" id="stopCount"></span></h2>
-      <ol id="route" class="route"></ol>
-    </div>
+    <p class="panel-note" id="boardNote">
+      Times are the timetable's own. Nothing here says a train is running: there is no feed.
+    </p>
   </aside>
 
-  <main class="main">
-    <div class="viewbar">
-      <div class="segmented" role="group" aria-label="view">
-        <button id="view2d" class="seg active">Map</button>
-        <button id="view3d" class="seg">3D follow</button>
+  <!-- ------------------------------------------------------------- stage -->
+  <section class="stage" id="scene">
+    <canvas id="sceneCanvas" aria-label="3D view of the route around the train"></canvas>
+    <div id="map" class="mapbox" hidden></div>
+    <div class="vignette" aria-hidden="true"></div>
+
+    <div class="viewpills" role="group" aria-label="view">
+      <button class="vpill is-on" data-view="orbit">3D orbit</button>
+      <button class="vpill" data-view="cab">Cab view</button>
+      <button class="vpill" data-view="night">Night view</button>
+      <button class="vpill" data-view="map">2D map</button>
+    </div>
+
+    <form class="hero" id="heroForm" autocomplete="off">
+      <h1>Search train or station</h1>
+      <div class="heroline">
+        <input id="q" type="search" placeholder="Train number, name or station code, e.g. 12137, rajdhani, NDLS" aria-label="Search a train or station">
+        <button class="herobtn" type="submit">
+          <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12.8 12.8 L17 17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          Track
+        </button>
       </div>
-      <label class="check"><input id="follow2d" type="checkbox"> keep the map on the train</label>
-      <span class="hint" id="viewHint"></span>
+      <div class="results" id="results" hidden></div>
+      <div class="quick" id="quickChips">
+        <span>Quick:</span>
+        <button type="button" data-train="12137">#12137 Punjab Mail</button>
+        <button type="button" data-train="12951">#12951 Mumbai Rajdhani</button>
+        <button type="button" data-train="12621">#12621 Tamil Nadu Exp</button>
+        <button type="button" data-train="12301">#12301 Howrah Rajdhani</button>
+      </div>
+    </form>
+
+    <div class="traincard" id="trainCard" hidden>
+      <div class="tc-num" id="tcNum">-</div>
+      <div class="tc-name" id="tcName">-</div>
+      <div class="tc-line" id="tcLine">-</div>
     </div>
 
-    <div class="stage">
-      <div id="map"></div>
-      <div id="map3d" hidden></div>
+    <p class="scenenote" id="sceneNote">
+      Stylized view: station positions are real, the buildings are drawn for the scene and the
+      vertical scale is exaggerated. The line is stop to stop, not track geometry.
+    </p>
+  </section>
+
+  <!-- -------------------------------------------------------- right rail -->
+  <aside class="rail rail-right" id="telemetry">
+    <div class="panel-head">
+      <h2>Scheduled telemetry<span class="sub" id="teleNum">-</span></h2>
     </div>
 
-    <section id="panel" class="panel" hidden>
-      <div class="livebar">
+    <div class="gauge-wrap">
+      <svg class="gauge" id="gauge" viewBox="0 0 200 116" aria-hidden="true">
+        <defs>
+          <linearGradient id="gaugeGrad" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stop-color="#2a7dff"/><stop offset=".55" stop-color="#3fd8ff"/><stop offset="1" stop-color="#35e0a1"/>
+          </linearGradient>
+        </defs>
+        <path class="g-track" d="M20 104 A 80 80 0 0 1 180 104" fill="none"/>
+        <path class="g-fill" id="gaugeFill" d="M20 104 A 80 80 0 0 1 180 104" fill="none"/>
+        <g id="gaugeTicks"></g>
+        <line class="g-needle" id="gaugeNeedle" x1="100" y1="104" x2="100" y2="40"/>
+        <circle cx="100" cy="104" r="5" class="g-hub"/>
+      </svg>
+      <div class="gauge-val"><span id="gaugeVal">--</span><small>km/h</small></div>
+      <div class="gauge-cap" id="gaugeCap">scheduled average, this leg</div>
+    </div>
+
+    <div class="spark-wrap">
+      <div class="spark-head">
+        <span>Scheduled speed by leg</span>
+        <span class="muted" id="sparkCap"></span>
+      </div>
+      <svg class="spark" id="spark" viewBox="0 0 280 62" preserveAspectRatio="none" aria-hidden="true">
+        <path class="s-area" id="sparkArea" d=""/>
+        <path class="s-line" id="sparkLine" d=""/>
+        <circle class="s-now" id="sparkNow" r="3.4" cx="-10" cy="-10"/>
+      </svg>
+      <div class="spark-axis"><span id="sparkFrom">-</span><span id="sparkTo">-</span></div>
+    </div>
+
+    <div class="stats" id="stats"></div>
+
+    <p class="panel-note" id="teleNote">
+      Speed is the timetable's distance over the timetable's time for the leg the train is on.
+      The timetable has no occupancy, load or sensor column, so none is shown.
+    </p>
+  </aside>
+</main>
+
+<!-- ------------------------------------------------------------- bottom -->
+<footer class="dock" id="dock">
+  <div class="timeline" id="timeline">
+    <div class="tl-track" aria-hidden="true"><div class="tl-done" id="tlDone"></div></div>
+    <div class="tl-dots" id="tlDots" aria-hidden="true"></div>
+    <div class="tl-labels" id="tlLabels"></div>
+    <div class="tl-train" id="tlTrain" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="18" height="18"><rect x="4" y="4" width="16" height="12" rx="3" fill="currentColor"/><rect x="7" y="7" width="10" height="4" rx="1" fill="#04101f"/><circle cx="8" cy="18" r="1.8" fill="currentColor"/><circle cx="16" cy="18" r="1.8" fill="currentColor"/></svg>
+    </div>
+  </div>
+
+  <div class="dockfoot">
+    <p class="docknote" id="dockNote">-</p>
+    <div class="controls">
+      <div class="ctl">
+        <label for="delay">Delay</label>
+        <button class="mini" id="delayDown" type="button" aria-label="15 minutes less">-15</button>
+        <output id="delayOut">0 min</output>
+        <button class="mini" id="delayUp" type="button" aria-label="15 minutes more">+15</button>
+        <button class="mini ghost" id="delayReset" type="button">0</button>
+      </div>
+      <div class="ctl">
+        <label for="clock">Clock</label>
+        <input id="clock" type="time" value="12:00" step="60">
+        <button class="mini ghost" id="clockNow" type="button">now</button>
+        <label class="check"><input id="freeze" type="checkbox"> freeze</label>
+      </div>
+      <div class="ctl">
         <label class="switch" for="follow">
           <input id="follow" type="checkbox">
           <span class="switchtrack" aria-hidden="true"><span class="switchknob"></span></span>
@@ -84,74 +191,29 @@
         <span class="livebadge sched" id="liveBadge">scheduled</span>
         <span class="livefine" id="liveFine"></span>
       </div>
-      <p class="livenote" id="liveNote">
-        The position is scheduled: it comes from the 2017 timetable and the clock. If you are on
-        the train, switch <strong>Follow me</strong> on and this device's own location becomes the
-        train's position.
-      </p>
+    </div>
+  </div>
 
-      <div class="controls">
-        <div class="control">
-          <label for="delay">Delay <output id="delayOut">0 min</output></label>
-          <input id="delay" type="range" min="-30" max="180" step="5" value="0">
-          <div class="row">
-            <button id="delayDown" class="mini">-15</button>
-            <button id="delayReset" class="mini">0</button>
-            <button id="delayUp" class="mini">+15</button>
-          </div>
-        </div>
-        <div class="control">
-          <label for="clock">Clock</label>
-          <div class="row">
-            <label class="check"><input id="freeze" type="checkbox"> freeze</label>
-            <input id="clock" type="time" value="12:00" step="60">
-            <button id="clockNow" class="mini">now</button>
-          </div>
-          <div class="clockline">showing <span id="clockShown">-</span> IST</div>
-        </div>
-        <div class="control grow">
-          <label>Journey progress</label>
-          <div class="progress">
-            <div class="progressfill" id="progressFill"></div>
-            <div class="progresstrain" id="progressTrain"></div>
-          </div>
-          <div class="clockline"><span id="progressText">-</span></div>
-        </div>
-      </div>
+  <p class="livenote" id="liveNote">
+    The position is scheduled: it comes from the timetable and the clock. If you are on the train,
+    switch <strong>Follow me</strong> on and this device's own location becomes the train's position.
+  </p>
+</footer>
 
-      <div class="cards">
-        <div class="card">
-          <div class="k">Next station</div>
-          <div class="v" id="nextName">-</div>
-          <div class="s" id="nextCode"></div>
-        </div>
-        <div class="card">
-          <div class="k">Scheduled arrival</div>
-          <div class="v" id="schedArr">-</div>
-          <div class="s" id="schedDay"></div>
-        </div>
-        <div class="card">
-          <div class="k">Expected arrival</div>
-          <div class="v" id="expArr">-</div>
-          <div class="s" id="expDay"></div>
-        </div>
-        <div class="card">
-          <div class="k">Remaining</div>
-          <div class="v" id="remaining">-</div>
-          <div class="s" id="covered"></div>
-        </div>
-      </div>
-
-      <p class="status" id="status"></p>
-    </section>
-
-    <p class="empty" id="empty">Pick a train to see its route and where the schedule puts it right now.</p>
-  </main>
-
-</div>
+<p class="disclaimer" id="disclaimer">
+  <strong id="datasetLead">This is a timetable-based scheduled position, not live data.</strong>
+  There is no feed here: the dot is where <span id="datasetDate">the timetable</span> says the
+  train should be at this minute, with any delay you dial in. The 3D scene is the same scheduled
+  position on a stylized view, and the line between stations is drawn stop to stop, not along the rails.
+  <strong>Follow me</strong> is the one exception to that, and only when you switch it on:
+  if you are on the train, this device's own location becomes the train's position, in this
+  browser tab and nowhere else.
+  It is unofficial and not connected to, or endorsed by, Indian Railways or IRCTC.
+  <span id="licence" class="attribution"></span>
+  <span id="attribution" class="attribution"></span>
+</p>
 
 <script src="/ui/vendor/leaflet/leaflet.js"></script>
-<script src="/ui/vendor/maplibre/maplibre-gl.js"></script>
 <script src="/ui/app.js"></script>
 </body>
 </html>
