@@ -71,8 +71,22 @@ function norm(x, z) {
 
 /* The line through the stops inside the window, with the turn at each station
  * eased so the track curves instead of kinking. */
+/* A route the dataset cannot place on the map (no coordinates at all, or a
+ * single stop) still gets a site: a plain two-point line so the scene always
+ * has ground, rails and somewhere to stand the train. */
+const DEFAULT_SITE = { lat: 22.5, lon: 78.5 };
+
+function syntheticStops(first) {
+  const lat0 = first && first.lat != null ? first.lat : DEFAULT_SITE.lat;
+  const lon0 = first && first.lon != null ? first.lon : DEFAULT_SITE.lon;
+  return [
+    { lat: lat0, lon: lon0, code: 'SITE-A', name: 'A', distance_km: 0 },
+    { lat: lat0 + 0.0108, lon: lon0 + 0.0132, code: 'SITE-B', name: 'B', distance_km: 2 },
+  ];
+}
+
 function localTrack(position) {
-  const stops = S.route.stops;
+  const stops = S.route.geo;
   const legIdx = position.legIndex;
   const f = position.fraction;
   const pa = latLonToM(stops[legIdx].lat, stops[legIdx].lon, S.anchor);
@@ -682,6 +696,14 @@ function buildWorld(track) {
   const greens = [0x40682c, 0x4e7d36, 0x5c8f3e, 0x6b9c48, 0x77a851, 0x3a5f28, 0x86b35c];
   const col = new THREE.Color();
   let tn = 0;
+  // where the platforms are, so nothing is planted on top of one
+  const stationPts = [];
+  for (const st of S.route.stops) {
+    if (st.lat == null || st.lon == null) continue;
+    const near = nearestOnTrack(pts, latLonToM(st.lat, st.lon, S.anchor));
+    if (near && near.d <= 80) stationPts.push(near);
+  }
+  const clearOfStation = (x, z) => !stationPts.some((s) => Math.hypot(x - s.x, z - s.z) < 62);
   const clusters = [];
   // the line of trees that follows a railway almost everywhere
   for (let i = 0; i < 26; i += 1) {
@@ -708,6 +730,7 @@ function buildWorld(track) {
     for (let k = 0; k < cl.n && tn < N; k += 1) {
       const x = base.x - base.tz * cl.side * cl.off + (r() - 0.5) * cl.spread;
       const z = base.z + base.tx * cl.side * cl.off + (r() - 0.5) * cl.spread;
+      if (!clearOfStation(x, z)) continue;
       const tall = r() < 0.25;
       const sc = (0.75 + r() * 0.8) * (tall ? 1.45 : 1);
       const green = col.setHex(greens[Math.floor(r() * greens.length)]);
@@ -740,10 +763,12 @@ function buildWorld(track) {
   trunks.castShadow = true;
 
   // a station wherever a stop falls inside the window
+  let si2 = 0;
   for (const st of S.route.stops) {
-    const p = latLonToM(st.lat, st.lon, S.anchor);
-    const near = nearestOnTrack(pts, p);
-    if (!near || near.d > 80) continue;
+    if (st.lat == null || st.lon == null) continue;
+    const near = stationPts[si2];
+    si2 += 1;
+    if (!near) continue;
     if (Math.abs(near.dist - track.hereDist) > WINDOW_M * 0.9) continue;
     world.add(makeStation(near, st));
   }
@@ -1039,12 +1064,15 @@ const RailScene3D = {
       if (s.lat != null && s.lon != null) next = s;
       else if (next) { s.lat = next.lat; s.lon = next.lon; }
     }
-    if (stops.length < 2) return;
+    // the geometry is the stops the dataset can actually place on the map; when
+    // it cannot place them, the scene still gets a site rather than nothing
+    const mappable = stops.length >= 2 && stops.every((s) => s.lat != null && s.lon != null);
+    const geo = mappable ? stops : syntheticStops(stops[0]);
     // the anchor is moved to the train on every rebuild, so the scene never
     // works at country-scale coordinates: that keeps float precision (and with
     // it the shadow map) usable
     S.anchor = null;
-    S.route = { stops };
+    S.route = { stops, geo, mapped: mappable };
     S.position = null;
     if (!S.train) {
       S.train = makeTrain();
@@ -1060,8 +1088,12 @@ const RailScene3D = {
    * standing at a stop for its halt: the scene holds it there and does not
    * creep forward. */
   setTrain(position) {
-    if (!S.route || !position || !position.leg) return;
-    const stops = S.route.stops;
+    if (!S.route) return;
+    // not running at this time, or no position at all: stand the train at its
+    // departure station and frame the route, rather than leaving the camera
+    // wherever it happened to be
+    if (!position || !position.leg || !position.position) { this.park(0); return; }
+    const stops = S.route.geo;
     const from = position.leg.from && position.leg.from.code;
     const to = position.leg.to && position.leg.to.code;
     const byNumber = Math.max(0, Math.min(stops.length - 2, (position.leg.number || 1) - 1));
@@ -1080,8 +1112,28 @@ const RailScene3D = {
       running: !!position.running,
     };
     if (legChanged || position.status === 'at_station') S.frac = S.position.fraction;
+    // coming back from a parked frame, return to the normal running framing
+    if (S.parkedView) { S.parkedView = false; S.targetDist = 104; S.targetPitch = 0.34; }
     S.legSeconds = Math.max(25, (eta || 30) * 60);
     this.rebuildIfNeeded(!!legChanged);
+    this.tick();
+  },
+
+  /* The train is not running: hold it at a stop (its departure station by
+   * default) with the scene built around that stop. */
+  park(stopIndex) {
+    const geo = S.route.geo;
+    const i = Math.max(0, Math.min(geo.length - 1, stopIndex || 0));
+    const legIndex = Math.max(0, Math.min(geo.length - 2, i));
+    S.position = { legIndex, fraction: 0, status: 'parked', running: false };
+    S.frac = 0;
+    S.legSeconds = 3600;
+    // a parked train is framed a little wider and higher, so the station and
+    // the line either side of it are in view rather than one blocked close-up.
+    // Only on the way in, so a zoom the viewer chose is left alone.
+    if (!S.parkedView) { S.targetDist = 168; S.targetPitch = 0.42; }
+    S.parkedView = true;
+    this.rebuildIfNeeded(true);
     this.tick();
   },
 
@@ -1093,7 +1145,7 @@ const RailScene3D = {
 
   rebuildIfNeeded(force) {
     if (!S.route || !S.position) return;
-    const stops = S.route.stops;
+    const stops = S.route.geo;
     const A = stops[S.position.legIndex];
     const B = stops[S.position.legIndex + 1];
     const lat = A.lat + (B.lat - A.lat) * S.position.fraction;
@@ -1171,6 +1223,16 @@ const RailScene3D = {
       S.train.position.set(w.x, 0, w.z);
       S.train.rotation.y = Math.atan2(w.tx, w.tz);
       S.train.updateMatrixWorld(true);
+    }
+
+    // safety net: with no site built there is nothing to frame, so the camera
+    // sits at a plain default view instead of wherever it was left
+    if (!S.built) {
+      if (S.train) S.train.position.set(0, 0, 0);
+      S.camera.position.lerp(new THREE.Vector3(0, 90, 190), k);
+      S.camera.lookAt(0, 4, 0);
+      S.renderer.render(S.scene, S.camera);
+      return;
     }
 
     if (S.train && S.built) {
