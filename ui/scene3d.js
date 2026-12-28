@@ -1021,12 +1021,24 @@ const RailScene3D = {
   },
 
   setRoute(train) {
-    const stops = train.stops
-      .filter((s) => s.latitude != null && s.longitude != null)
-      .map((s) => ({
-        lat: s.latitude, lon: s.longitude, code: s.station_code, name: s.station_name,
-        distance_km: s.distance_km,
-      }));
+    // every stop is kept, in the timetable's order, so a leg number from the API
+    // is the same index here. A stop the dataset has no coordinates for borrows
+    // its neighbour's, which is only ever used to keep the line continuous.
+    const stops = train.stops.map((s) => ({
+      lat: s.latitude, lon: s.longitude, code: s.station_code, name: s.station_name,
+      distance_km: s.distance_km,
+    }));
+    let last = null;
+    for (const s of stops) {
+      if (s.lat != null && s.lon != null) last = s;
+      else if (last) { s.lat = last.lat; s.lon = last.lon; }
+    }
+    let next = null;
+    for (let i = stops.length - 1; i >= 0; i -= 1) {
+      const s = stops[i];
+      if (s.lat != null && s.lon != null) next = s;
+      else if (next) { s.lat = next.lat; s.lon = next.lon; }
+    }
     if (stops.length < 2) return;
     // the anchor is moved to the train on every rebuild, so the scene never
     // works at country-scale coordinates: that keeps float precision (and with
@@ -1052,9 +1064,12 @@ const RailScene3D = {
     const stops = S.route.stops;
     const from = position.leg.from && position.leg.from.code;
     const to = position.leg.to && position.leg.to.code;
-    let idx = stops.findIndex((s, i) => s.code === from && stops[i + 1] && stops[i + 1].code === to);
-    if (idx < 0) idx = stops.findIndex((s) => s.code === from);
-    if (idx < 0) idx = Math.max(0, Math.min(stops.length - 2, (position.leg.number || 1) - 1));
+    const byNumber = Math.max(0, Math.min(stops.length - 2, (position.leg.number || 1) - 1));
+    let idx = byNumber;
+    if (stops[byNumber].code !== from) {
+      const byCode = stops.findIndex((s, i) => s.code === from && stops[i + 1] && stops[i + 1].code === to);
+      if (byCode >= 0) idx = byCode;
+    }
 
     const legChanged = !S.position || S.position.legIndex !== idx;
     const eta = position.next_station ? position.next_station.eta_minutes : 30;
@@ -1092,7 +1107,8 @@ const RailScene3D = {
     if (!force && S.built && moved < RECENTRE_M) return;
 
     S.anchor = { lat0: lat, lon0: lon };
-    const a = { x: 0, z: 0 };
+    // the leg's two ends, in the frame where the train sits at the origin
+    const a = latLonToM(A.lat, A.lon, S.anchor);
     const b = latLonToM(B.lat, B.lon, S.anchor);
     const here = { x: 0, z: 0 };
 
@@ -1107,7 +1123,13 @@ const RailScene3D = {
     const nf = nearestOnTrack(track.points, a);
     const nt = nearestOnTrack(track.points, b);
     S.dFrom = nf ? nf.dist : 0;
-    S.dTo = nt ? nt.dist : track.length;
+    // the next stop may sit beyond the built window, in which case the nearest
+    // point on the track is its far end; the leg's own length is the honest cap
+    const legLen = Math.hypot(b.x - a.x, b.z - a.z);
+    S.dTo = nt ? Math.min(nt.dist, S.dFrom + legLen) : S.dFrom + legLen;
+    S.legLen = Math.round(legLen);
+    S.nfRaw = nf ? Math.round(nf.dist) : -1;
+    S.ntRaw = nt ? Math.round(nt.dist) : -1;
 
     if (S.world) S.scene.remove(S.world);
     S.world = buildWorld(track);
@@ -1153,13 +1175,20 @@ const RailScene3D = {
 
     if (S.train && S.built) {
       const base = S.train.position;
-      const cp = Math.cos(S.pitch); const sp = Math.sin(S.pitch);
+      const portrait = S.camera.aspect < 0.85;
+      // a phone frame is narrow, so it looks down a little more steeply from
+      // slightly closer: the rake stays centred and nothing on the ground hides it
+      const pitch = portrait ? Math.max(S.pitch, 0.47) : S.pitch;
+      const cp = Math.cos(pitch); const sp = Math.sin(pitch);
       const cy = Math.cos(S.yaw); const sy = Math.sin(S.yaw);
-      const D = S.dist * Math.max(1, Math.min(1.16, 1.1 / Math.max(0.55, S.camera.aspect)));
+      const D = S.dist * (portrait
+        ? Math.max(1.1, Math.min(1.35, 0.55 / Math.max(0.42, S.camera.aspect)))
+        : Math.max(1, Math.min(1.16, 1.1 / Math.max(0.55, S.camera.aspect))));
       const camPos = S.train.localToWorld(new THREE.Vector3(sy * D * cp, D * sp, -cy * D * cp));
       S.camera.position.lerp(camPos, k);
-      // portrait frames the rake from further back along it, so the whole train fits
-      const lookZ = S.camera.aspect < 0.85 ? -34 : -8;
+      // the rake is centred on the train's point on the line, so a phone frame
+      // aims at that point and keeps the train in the middle of a narrow view
+      const lookZ = portrait ? 0 : -8;
       S.camera.lookAt(S.train.localToWorld(new THREE.Vector3(0, 3.4, lookZ)));
       S.sun.position.set(base.x - 190, 150, base.z + 165);
       S.sun.target.position.set(base.x, 0, base.z);
