@@ -98,80 +98,81 @@ loses the difference between a station and a train:
 
 ## The UI
 
-`GET /ui/` (or `/`, which redirects) serves one page built as an operations
-console: a hero search, a departures and arrivals board for a station, a 3D
-scene of the route around the train, a telemetry rail, and a timeline of the
-whole run along the bottom.
+`GET /ui/` (or `/`, which redirects) serves one page: a search at the top, a
+daylight 3D scene of the train on its route in the middle, a journey bar along
+the bottom, and the dataset's attribution under it. That is the whole page.
+There is no departures board, no telemetry rail and no delay dial: the scene is
+the answer, and everything else is a label on it.
 
-* **The 3D scene** is a real WebGL scene on three.js, vendored in
+* **The scene** is a real WebGL scene on three.js, vendored in
   `ui/vendor/three/` so the page needs no CDN. A locomotive and four coaches,
   modelled with shells, cabs, windscreens, window bands, doors, rounded roofs,
-  bogies, wheels, buffers, a pantograph and a headlight, run on rails with
-  sleepers, ballast, catenary masts and a platform at every stop inside the
-  window. The camera orbits in the train's own frame: **chase** behind it,
-  **cab** from the driver's side of the windscreen, **flyby** wide, and
-  **night** for the headlight. Repeated geometry is instanced (sleepers, masts,
-  buildings), and only the train casts a shadow.
-* **What is modelled and what is real** - the train, the track, the platforms
-  and the buildings are a model built for the scene. The stops and the line
-  between them are the timetable's, and the train's place on that line is the
-  API's position, not an animation. The scene says this on screen.
-* **The position** comes from `GET /trains/{number}/position`, which
-  interpolates along the current leg using the timetable's distance column. The
-  page polls it every ten seconds and walks the train along the leg between
-  polls at the leg's own remaining time, so the movement is the timetable's, not
-  an animation's.
-* **The speed gauge** is the one number the page computes itself: the
-  timetable's distance over the timetable's time for the leg the train is on.
-  It is labelled "scheduled average" wherever it appears. The timetable has no
-  occupancy, load or sensor column, so the panel shows none, and says so.
-* **The departures board** is `GET /stations/{code}` for the train's origin or
-  next stop, sorted by the timetable's own times. A row is never marked "on
-  time": the timetable does not know that, so rows read `SCHEDULED`, `EARLIER`,
-  or `SHOWING` for the train on screen.
-* **The delay control** shifts the whole schedule: at 23:00 with no delay, 12951
-  is 49% of the way from Vadodara to Ratlam; with +45 minutes it is 25% of the
-  way and the expected arrival moves from 00:37 to 01:22.
+  bogies, wheels, buffers, a pantograph and headlights, run on a two-track line
+  with ballast, sleepers, rails and catenary masts, through green fields with a
+  treeline, hedgerow-scale clumps, distant hills and a station at every stop
+  inside the window: two platforms with yellow edge lines, canopies on posts, a
+  building with a pitched roof and windows, and a name board. Repeated geometry
+  is instanced (sleepers, masts, trees).
+* **The dwell is the point.** `GET /trains/{number}/position` answers
+  `status: at_station` while the timetable has the train standing at a stop, and
+  `running` with a fraction along the leg once it has left. The scene holds the
+  train still in the first case and walks it along the drawn track in the
+  second, at the leg's own remaining time. Clicking a stop on the journey bar
+  jumps the page clock to the minute that stop is reached, so the halt and the
+  departure after it can be watched. The stop's own `halt_minutes` is printed
+  while it stands.
+* **The next-stop pin** names the stop the train is heading for and the time it
+  is due. When that stop is inside the view it rides over it; when it is
+  kilometres ahead and out of frame it docks under the top bar rather than
+  pointing at nothing.
+* **The journey bar** shows the stops as dots spaced evenly (a 60-stop run piles
+  up if they are spaced by distance), the train's place along it, and the names
+  of the stop it is at, the next one and the two ends. Every dot is a button.
+* **The train rides the drawn track**, not the straight chord between two
+  stops: the timetable's fraction along the leg is read off the same polyline
+  the rails are built from, so it follows the path round a curve.
+* **What is modelled and what is real** - the ground, the trees, the station and
+  the train are a model built for the scene. The stops and the line between them
+  are the timetable's, and the train's place on that line is the API's position,
+  not an animation. The page says this under the scene.
 * **The dataset** is not hardcoded anywhere in the page. The attribution, the
   dataset title and the snapshot date are read from `GET /meta` at load, so the
   same build can be served from the 2017 snapshot or from a newer book.
 
-Leaflet 1.9.4 and three.js r160 are vendored in `ui/vendor/`, so neither view
-depends on a CDN. `?view=cab|chase|flyby|night|map` opens straight into a
-camera, and `?mirror=1` keeps a 2D copy of the WebGL frame on top of the canvas
-for environments that will not composite a WebGL canvas into a page capture.
+three.js r160 is vendored in `ui/vendor/`. `?train=12925&at=14:49` opens a given
+train at a given clock minute, which is how the screenshots are taken, and
+`?mirror=1` keeps a 2D copy of the WebGL frame on top of the canvas for
+environments that will not composite a WebGL canvas into a page capture.
 
 ### Follow me: this device as the train
 
 A real live feed is not available here and scraping one would not be legal. What
 is available is the visitor's own phone: if you are on the train, your location
-*is* the train's position. **Follow me** in the panel asks the browser for
+*is* the train's position. **Follow me** in the top bar asks the browser for
 geolocation and snaps each fix onto the selected train's route line, segment by
 segment. When the snapped point is within 5 km of the line it becomes the train:
-the marker in both views, the current leg, the progress bar, the remaining
-distance and the 3D camera all follow it, and the panel switches from scheduled
-to live and says the position is this device's, not Indian Railways'.
+the scene, the journey bar, the remaining distance and the next-stop pin all
+follow it, and the line under the journey bar switches from scheduled to live
+and says the position is this device's, not Indian Railways'.
 
 It falls back to the scheduled position, and says which of these it is, when the
-fix is more than 5 km from the line (it names the distance), the fix is more than
-45 s old, the reported accuracy is worse than 1.5 km, permission is denied, the
-browser has no geolocation, or no fix arrives at all.
+fix is more than 5 km from the line, the fix is more than 45 s old, the reported
+accuracy is worse than 1.5 km, permission is denied, the browser has no
+geolocation, or no fix arrives at all.
 
 The location never leaves the browser: while it is live the page makes no
-position request at all, and nothing about the fix is logged or stored. The
-panel says that too. `?follow=1` switches it on at load, which is how the
-screenshots of it are taken.
+position request at all, and nothing about the fix is logged or stored. The line
+under the journey bar says that too.
 
 ### What the 3D scene is, and is not
 
 It is the same scheduled position seen from a camera that follows the train. It
-is not terrain, it is not the track, and the buildings are not real buildings:
-they are scenery generated from station codes, with exaggerated heights, drawn
-to give the route a place to sit in. Where the straight line between two
-stations crosses something the railway does not - a creek, a hill, a city block -
-the line will too, because the dataset has no track geometry to follow. The line
-is drawn stop to stop, the scene is labelled as stylized on the page, and the
-code says so where it is built.
+is not terrain and it is not the track: the ground, the fields, the trees and the
+station are scenery built for the picture, and the heights are chosen to read at
+route scale. Where the straight line between two stations crosses something the
+railway does not - a creek, a hill, a city block - the line will too, because the
+dataset has no track geometry to follow. The line is drawn stop to stop, the page
+labels the scenery as a model, and the code says so where it is built.
 
 ## Running it
 
