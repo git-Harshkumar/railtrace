@@ -75,6 +75,21 @@ def runs_on_text(days: set[int] | None, raw: str | None = None) -> str:
     return ", ".join(WEEKDAY_NAMES[d] for d in sorted(days))
 
 
+def runs_phrase(days: set[int] | None, raw: str | None = None) -> str:
+    """A sentence-ready version of the running days, for the weekday gate's message."""
+    if days is None:
+        return "on the days the timetable prints"
+    if days == set(range(7)):
+        return "every day"
+    if len(days) == 6:
+        missing = (set(range(7)) - days).pop()
+        return f"every day except {WEEKDAY_NAMES[missing]}"
+    if len(days) == 1:
+        return f"only on {WEEKDAY_NAMES[next(iter(days))]}"
+    names = [WEEKDAY_NAMES[d] for d in sorted(days)]
+    return ", ".join(names[:-1]) + f" and {names[-1]}"
+
+
 def parse_clock(value: str | None, now: datetime | None = None) -> datetime:
     """Accept 'HH:MM', an ISO timestamp, or nothing (meaning now, in IST)."""
     if now is None:
@@ -146,7 +161,7 @@ def compute_position(stops: list[dict], origin_departure: str, delay_minutes: in
             "at": now.isoformat(),
             "runs_on": runs_on_text(runs, running_days),
             "message": (f"This train does not run on {today}. "
-                        f"It runs {runs_on_text(runs, running_days)}."),
+                        f"It runs {runs_phrase(runs, running_days)}."),
             "next_departure_in_minutes": None,
             "total_distance_km": total_distance,
             "duration_minutes": duration,

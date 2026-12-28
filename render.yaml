@@ -1,6 +1,8 @@
 # Render blueprint: one free Python web service, database built at deploy time.
-# The timetable file is 16 MB and not committed, so the build downloads it and
-# checks its sha256 before importing.
+# The build imports "Trains at a Glance 2026" from the table dumps committed at
+# data/tag-2026-tables.json.gz (830 KB), so it needs no download and no secret.
+# The older 2017 path (scripts/fetch_data.py && src/import_data.py) still works
+# but is not what this service serves.
 services:
   - type: web
     name: railtrace
@@ -8,8 +10,7 @@ services:
     plan: free
     buildCommand: >-
       pip install -r requirements.txt &&
-      python3 scripts/fetch_data.py &&
-      python3 src/import_data.py
+      python3 scripts/import_tag.py
     startCommand: uvicorn src.api:app --host 0.0.0.0 --port $PORT
     envVars:
       - key: PYTHON_VERSION

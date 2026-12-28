@@ -1,22 +1,70 @@
 # RailTrace
 
-Where a train should be, right now, according to the only openly licensed Indian
-Railways timetable that exists. 11,112 trains and 186,119 stops from the Ministry
-of Railways file of 1 November 2017, an API over them, and a page that draws the
-route, puts the train on it at the position the schedule implies, and moves it as
-the clock moves.
+Where a train should be, right now, according to an openly licensed Indian
+Railways timetable. 3,611 trains and 41,395 stops read out of the Ministry of
+Railways book "Trains at a Glance 2026", an API over them, and a page that draws
+the route, puts the train on it at the position the schedule implies, and moves it
+as the clock moves.
 
 It is a scheduled position, not live tracking: there is no feed anywhere in this
 project. The page says so at the top, and so should anyone describing it.
 
 ```
-python3 scripts/fetch_data.py && python3 src/import_data.py
+python3 scripts/import_tag.py      # builds var/timetable.db from the 2026 book, ~4s
 python3 -m uvicorn src.api:app     # http://127.0.0.1:8000/
 ```
+
+The older 2017 open-data snapshot (11,112 trains) is still in the repo and still
+imports with `scripts/fetch_data.py && src/import_data.py`; it is a 2017 timetable,
+so the site serves the 2026 book instead. See [The 2017 snapshot](#the-2017-open-data-snapshot-still-importable).
 
 No Indian Railways or IRCTC name or logo anywhere in it.
 
 ## The data
+
+### Trains at a Glance 2026 (what the site serves)
+
+| | |
+|---|---|
+| Dataset | "Trains at a Glance 2026 (with effect from 1 January 2026)", Ministry of Railways (Railway Board) |
+| Landing page | https://rb.indianrailways.gov.in/show-directorate/preview/228 |
+| Tables | https://rb.indianrailways.gov.in/uploads/directorate/coaching/TAG_2026/ - one PDF per table, tables 1 to 97, plus TableNumberIndex, Train_Name_Index and How2Read |
+| Committed form | `data/tag-2026-tables.json.gz`, 829,506 bytes, sha256 `832a717cf19b8796f80b211174aaae12d278e49f1bc60479c9ddeb8cecb83817` |
+| Licence | Indian Railways copyright policy: "Material featured on this site may be reproduced free of charge in any format or media without requiring specific permission", subject to accurate reproduction, non-misleading use and acknowledgement - https://indianrailways.gov.in/footer/copyright-policy |
+| Effective | 1 January 2026 |
+
+That file is the text of all 97 table PDFs, extracted in the browser with pdf.js
+as positioned text items and grouped into rows, one JSON object per table, keyed by
+table number. It is committed because the Ministry's hosts are not reachable from
+every build environment and because the extraction is the expensive part; the
+importer writes the archive's sha256 and size into `dataset_snapshot`, so any
+database can be traced back to the exact tables it came from. `GET /meta` serves
+that hash with the attribution:
+
+> Timetable from "Trains at a Glance 2026" (with effect from 1 January 2026),
+> Ministry of Railways (Railway Board), Government of India. Reproduced with
+> acknowledgement. Unofficial project, not affiliated with or endorsed by Indian
+> Railways.
+
+What the 2026 book buys over the 2017 snapshot: current train numbers (20801 and
+the renumbered series are in it), the running-days column the 2017 file never had
+("Daily", "Except Th", "M,Tu,Th"), and the day of the run each stop falls on.
+
+Known gaps, all of them visible in the data rather than hidden:
+
+* the lettered tables (1A to 83A) were not extracted, so a route that continues in
+  one of them stops at the end of the numeric table that covers it;
+* 285 station names in the tables are not in the book's own Station Code Index, so
+  they carry a synthetic code and no coordinates; the coordinate check withholds
+  another 12 whose Wikidata point disagrees with the book's km;
+* the book prints one time for a stop with a short halt, so a stop can have an
+  arrival and no departure, or the other way round - 20801's Ara is printed as
+  `18.29` alone, where other indexes give arrival 18.24 and departure 18.29;
+* the book lists a train's halts, not every station it passes. 20801 shows 18
+  stops where a passenger-facing site lists 29, because the other 11 are pass-through
+  stations marked `...` in the table rather than stops.
+
+### The 2017 open-data snapshot (still importable)
 
 | | |
 |---|---|
@@ -54,6 +102,14 @@ Indian Railways station code property (P5696) and taken from P625:
   none of the GODL restrictions apply to the coordinates
 * snapshot: `data/wikidata_station_coords.json` (9,723 rows, 9,713 codes), fetched
   with `scripts/fetch_wikidata.py` from https://query.wikidata.org/sparql
+* the TAG importer resolves a station name to a code through the book's own
+  Station Code Index (`data/station_code_index.json`), and `data/station_aliases.json`
+  corrects the handful of names where that index points at the wrong station. Two
+  are there because 20801 would otherwise be drawn 700 km away: the index prints
+  `HILSA MIL`, and MIL is Milak in Uttar Pradesh, 700 km from Hilsa in Bihar (code
+  HIL); and it prints `RAJENDRANAGAR RJQ`, which is the Rajendra Nagar in Indore,
+  not the one next to Patna (RJPB). Both corrections are checkable against the
+  Wikidata point and the book's own km column.
 * the query walks statements (`p:P5696/ps:P5696`) rather than the truthy shortcut
   (`wdt:P5696`), because a renamed station often keeps its old code as a
   non-preferred statement: Mumbai Central carries both MMCT and BCT, Mughal Sarai
@@ -73,12 +129,18 @@ new code: Allahabad Jn (PRYJ today), Habibganj (RKMP), Manduadih (BSBS), Ravli J
 Vashi. Closing that gap needs a small curated old-code-to-item table, or a second
 source such as OpenStreetMap, not another fuzzy name match.
 
+For the 2026 import the same check places 687 of 1,005 stations, withholds 12, and
+leaves 318 without a coordinate - 282 of those are names the book's index does not
+carry at all (Brahmapur and SSS Hubballi alone account for 218 stop records).
+
 ## Layout
 
 ```
-data/     the source CSV and the Wikidata coordinate snapshot, unmodified
-src/      schema.sql, geo.py, import_data.py, api.py
-scripts/  fetch_wikidata.py, verify_trains.py, check_coords.py, smoke_api.sh, ...
+data/     the 2026 table dumps, the 2017 CSV (when fetched), the Wikidata
+          coordinate snapshot, the book's station code index, station_aliases.json
+src/      schema.sql, geo.py, import_data.py, import_tag.py, api.py
+scripts/  import_tag.py, parse6.py, stitch.py, tag_codes.py, check_tag_trains.py,
+          fetch_wikidata.py, verify_trains.py, check_coords.py, smoke_api.sh, ...
 var/      timetable.db (generated)
 ```
 
@@ -95,6 +157,13 @@ loses the difference between a station and a train:
   departure, so a UI can draw or animate a route without doing date arithmetic)
 
 `import_runs` and `import_rejects` record each load and every row it refused.
+
+The TAG importer adds `trains.running_days` (the book's own cell, e.g. `Except Th`),
+`trains.source_id`, `stops.journey_day`, `stops.halt_minutes` and `stops.tag_km` (the
+book's km column, kept for ordering and cross-checking and never displayed), and a
+`sources` table whose rows carry the licence text. The build refuses to run against
+a source that has no licence text or was not verified, so a dataset cannot be
+imported "for now" and have its provenance filled in later.
 
 ## The UI
 
@@ -160,22 +229,28 @@ to stop and the code says so where it is built.
 ## Running it
 
 ```bash
-python3 scripts/fetch_data.py       # downloads the 16 MB source file, checks its sha256
-python3 src/import_data.py          # builds var/timetable.db, ~4s
+python3 scripts/import_tag.py       # builds var/timetable.db from the committed 2026 tables, ~4s
 python3 -m uvicorn src.api:app      # http://127.0.0.1:8000/  (UI)  and /docs (API)
+```
+
+The 2017 snapshot, if you want that one instead:
+
+```bash
+python3 scripts/fetch_data.py       # downloads the 16 MB source file, checks its sha256
+python3 src/import_data.py          # rebuilds var/timetable.db from it, ~4s
 ```
 
 ## Deploy
 
 `render.yaml` is a Render blueprint for one free Python web service. The build
-downloads the timetable, checks the checksum, imports it and serves the app; the
-SQLite file it produces is baked into the image, so there is no database to
-provision and nothing to pay for. Nothing else in the project needs a secret.
+runs `scripts/import_tag.py`, which reads the committed table dumps and writes the
+SQLite file into the image, so there is no database to provision, no download and
+nothing to pay for. Nothing else in the project needs a secret.
 
-The source file is not committed (16 MB, and it is the publisher's to host);
+The 2017 CSV is not committed (16 MB, and it is the publisher's to host);
 `scripts/fetch_data.py` fetches it and refuses to build on a checksum mismatch.
-The Wikidata coordinate snapshot is committed, because the query service
-rate-limits bulk queries and a build should not depend on it.
+The Wikidata coordinate snapshot and the 2026 table dumps are committed, because
+neither should make a build depend on a live query or an unreachable host.
 
 SQLite rather than Postgres: the dataset is a single fixed snapshot that is read
 far more than it is written, the whole database is 18 MB, and SQLite makes the

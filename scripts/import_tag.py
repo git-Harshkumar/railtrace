@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """Load "Trains at a Glance 2026" into the RailTrace database.
 
-    python3 scripts/import_tag.py [--tables DIR] [--coords PATH] [--db PATH] [--json]
+    python3 scripts/import_tag.py [--tables PATH] [--coords PATH] [--db PATH] [--json]
 
 Reads the layout dumps of the 97 table PDFs, stitches each train's stops across the
 tables its route runs through, and writes the same schema the 2017 importer uses,
 plus the TAG columns (running days, journey day, halt minutes, the book's own km).
+
+The dumps ship in the repo as one gzipped JSON object, data/tag-2026-tables.json.gz
+(97 tables keyed by table number, 830 KB). Its sha256 and size are written into
+dataset_snapshot, so the exact tables a database was built from can be named and
+checked later. A folder of the same files (tag/tables/<n>.json, as the extraction
+archive lays them out) still works through --tables.
 
 Rules this importer holds to:
   * every row it writes names its source, and the build stops if that source is
@@ -20,10 +26,15 @@ Rules this importer holds to:
 from __future__ import annotations
 
 import argparse
+import gzip
+import hashlib
 import json
+import os
 import re
+import shutil
 import sqlite3
 import sys
+import tempfile
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,7 +48,7 @@ from tag_codes import CodeIndex, norm          # noqa: E402
 from geo import haversine_km, parse_wkt_point  # noqa: E402
 import sources                                  # noqa: E402
 
-DEFAULT_TABLES = ROOT / "tag"
+DEFAULT_TABLES = ROOT / "data" / "tag-2026-tables.json.gz"
 DEFAULT_COORDS = ROOT / "data" / "wikidata_station_coords.json"
 DEFAULT_DB = ROOT / "var" / "timetable.db"
 SCHEMA = ROOT / "src" / "schema.sql"
@@ -70,9 +81,31 @@ def load_coords(path: Path) -> dict[str, tuple[str, float, float]]:
     return out
 
 
+def prepare_tables(path: Path) -> tuple[Path, str | None, int]:
+    """Return (folder of tables/<n>.json, sha256, bytes) for the dumps to build from.
+
+    A folder is used as it is. The shipped .json.gz is unpacked into a temporary
+    folder, because that is the layout the parser reads, and its digest is kept so
+    the database can record exactly which tables produced it.
+    """
+    if path.is_dir():
+        return path, None, 0
+    if not path.exists():
+        raise SystemExit(
+            f"no table dumps at {path}; a fresh clone has data/tag-2026-tables.json.gz")
+    raw = path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    tables = json.loads(gzip.decompress(raw))
+    out = Path(tempfile.mkdtemp(prefix="tag-tables-"))
+    (out / "tables").mkdir()
+    for key, value in tables.items():
+        (out / "tables" / f"{int(key)}.json").write_text(
+            json.dumps(value), encoding="utf-8")
+    return out, digest, len(raw)
+
+
 def build_trains(tables_dir: Path):
     """Yield (train_number, running_days, stops) for every train in the book."""
-    import os
     import parse6
     import stitch as stitcher
 
@@ -100,7 +133,7 @@ def main() -> int:
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
 
-    tables_dir = Path(args.tables)
+    tables_dir, tables_sha256, tables_bytes = prepare_tables(Path(args.tables))
     db_path = Path(args.db)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     if db_path.exists():
@@ -198,7 +231,11 @@ def main() -> int:
                          "departure_day": None if dep_min is None else max(0, dep_min) // 1440,
                          "arrival_minute": arr_min, "departure_minute": dep_min,
                          "distance_km": distances[i], "journey_day": day,
-                         "halt_minutes": halt, "tag_km": s["km"]})
+                         "halt_minutes": halt, "tag_km": s["km"],
+                         # which table and page the km came from: the km column
+                         # restarts with every table, so legs are only comparable
+                         # within one page (see the coordinate check below)
+                         "table": s.get("table"), "page": s.get("page")})
         # a station repeated on the route (loops, reversal) keeps its first position
         seen = set()
         dedup = []
@@ -225,6 +262,11 @@ def main() -> int:
         })
         stops_out.extend((num, r) for r in dedup)
 
+    # the unpacked tables are no longer needed once every train has been read
+    if tables_sha256 is not None:
+        os.chdir(ROOT)
+        shutil.rmtree(tables_dir, ignore_errors=True)
+
     # A code that resolves to the wrong station puts it in the wrong place. Compare
     # each leg's great-circle distance with the book's own km for that leg and
     # withhold the coordinates of stations that keep disagreeing, rather than
@@ -242,10 +284,14 @@ def main() -> int:
             seen_legs[a["code"]] += 1
             seen_legs[b["code"]] += 1
             geo = haversine_km((sa["lat"], sa["lon"]), (sb["lat"], sb["lon"]))
-            if a["tag_km"] is not None and b["tag_km"] is not None:
+            # The book's km column restarts with every table, so a leg is only
+            # comparable with it when both stops come from the same page. Comparing
+            # a km from table 1 with a km from table 89 invents a leg of several
+            # hundred km and withholds a station that is in the right place.
+            same_scale = (a.get("table"), a.get("page")) == (b.get("table"), b.get("page"))
+            tt = None
+            if same_scale and a["tag_km"] is not None and b["tag_km"] is not None:
                 tt = abs(b["tag_km"] - a["tag_km"])
-            else:
-                tt = None
             if tt is not None and tt > 0:
                 if geo > max(60.0, 3.0 * tt + 20):
                     bad[a["code"]] += 1
@@ -303,7 +349,8 @@ def main() -> int:
                licence_name, licence_url, attribution, imported_at)
            VALUES (1,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (tag_source["provider"], tag_source["catalogue_url"], tag_source["resource_url"],
-         tag_source["title"], tag_source["data_date"], started, 0, "tag-2026",
+         tag_source["title"], tag_source["data_date"], started, tables_bytes,
+         tables_sha256 or "tag-2026-tables-folder",
          tag_source["licence_name"], tag_source["licence_url"], tag_source["attribution"],
          started))
     conn.execute(
@@ -311,7 +358,8 @@ def main() -> int:
                rows_repaired, rows_rejected, trains_loaded, stations_loaded, stops_loaded,
                stations_with_coords, note)
            VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-        (started, datetime.now(timezone.utc).isoformat(timespec="seconds"), "tag-2026",
+        (started, datetime.now(timezone.utc).isoformat(timespec="seconds"),
+         tables_sha256 or "tag-2026-tables-folder",
          len(stops_out), 0, len(unresolved_names), len(trains), len(stations),
          len(stops_out), sum(1 for s in stations.values() if s["lat"] is not None),
          f"{incomplete} trains have at least one stop with no code in TAG's index"))
@@ -326,6 +374,8 @@ def main() -> int:
         "stops": len(stops_out), "incomplete_trains": incomplete,
         "unresolved_names": len(unresolved_names),
         "top_unresolved": unresolved_names.most_common(10),
+        "tables_sha256": tables_sha256,
+        "tables_bytes": tables_bytes,
         "db": str(db_path),
     }
     if args.json:
